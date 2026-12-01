@@ -350,8 +350,34 @@ def setup_computer(wanted):
     report("INFO", "Computer use (screen, mouse, keyboard)", label)
 
 
+def setup_studio(wanted):
+    """The Studio's worker (harness/studio_worker.py) needs PyMuPDF and python-pptx: any Python that has them will do."""
+    name = "Studio (posters, PDFs, presentations)"
+    from harness import studio
+    venv = config.TOOLS / "studio-venv"
+    locks = [DEPS / "studio.lock"]
+    try:
+        py = studio.worker.find_python()
+    except Exception:
+        py = None
+    if py and not (wanted and not CHECK_ONLY and str(py) != str(osutil.venv_python(venv))):
+        return report("OK", name, f"{py}")
+    if not wanted or CHECK_ONLY:
+        return report("OK" if py else "INFO", name, str(py) if py else "not set up (optional: python install.py --with-studio)")
+    try:
+        vpy = make_venv(venv)
+        pip_locked(vpy, venv, *locks)
+        if not works([vpy, "-c", "import pymupdf, pptx, lxml"]):
+            return report("WARN", name, "installed, but its libraries do not load")
+        studio.worker.python = None
+        return report("OK", name, f"{vpy} (PyMuPDF, python-pptx)")
+    except Exception as e:
+        return report("WARN", name, f"could not be set up: {e}")
+
+
 OPTIONAL = [
     # (name for --with-NAME, help text, setup function)
+    ("studio", "also the Studio's own Python for editing posters, PDFs and presentations (PyMuPDF, python-pptx; about 150 MB)", setup_studio),
     ("dictation", "also speech to text for the mic button (faster-whisper; 1-3 GB with its model)", setup_dictation),
     ("computer-use", "check computer use (nothing to install on Windows and macOS; Linux X11 needs xdotool and xwd from "
                      "the system's packages)", setup_computer),

@@ -10,6 +10,29 @@
 (() => {
   const { esc, el, base, api } = window.KCH;
   const RAW = (p) => '/api/files/raw?path=' + encodeURIComponent(p);
+  const RAW_DL = (p) => '/api/files/raw?path=' + encodeURIComponent(p) + '&download=1';
+  const ZIP_LIST = (p) => '/api/files/zip-list?path=' + encodeURIComponent(p);
+  const ZIP_ENTRY = (p, entry, dl) => '/api/files/zip-entry?path=' + encodeURIComponent(p) + '&entry=' + encodeURIComponent(entry) + (dl ? '&download=1' : '');
+  const DL_ICON = '<svg class="kv-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.5M4.8 7.2L8 10.4l3.2-3.2M3 13h10"/></svg>';
+  function downloadBytes(u8, name) {
+    const u = URL.createObjectURL(new Blob([u8], { type: 'application/octet-stream' }));
+    const a = document.createElement('a');
+    a.href = u;
+    a.download = name || 'download';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(u), 60000);
+  }
+  function dlLink(href, name, label, cls = 'kv-btn kv-dl') {
+    const a = document.createElement('a');
+    a.className = cls;
+    a.href = href;
+    a.setAttribute('download', name || 'download');
+    a.title = label ? `${label} (${name})` : `Download ${name}`;
+    a.innerHTML = DL_ICON + (label ? `<span>${esc(label)}</span>` : '');
+    return a;
+  }
   const MB = 1048576;
   const TEXT_CAP = 4 * MB;          // text read for a view when the file is too big to open whole
   const ROWS_CAP = 200000;          // rows parsed for a table
@@ -70,9 +93,11 @@
   }
   function fileSrc(path, tab) {
     let total = null;
+    let cachedAll = null;
     const s = {
-      name: base(path), path, url: RAW(path),
+      name: base(path), path, url: RAW(path), downloadUrl: RAW_DL(path),
       async range(a, b) {                          // bytes [a, b)
+        if (cachedAll) return cachedAll.subarray(a, Math.min(b, cachedAll.length));
         if (total != null) b = Math.min(b, total);
         if (b <= a) return new Uint8Array(0);
         const r = await fetch(s.url, { headers: { Range: `bytes=${a}-${b - 1}` } });
@@ -80,8 +105,13 @@
         if (m) total = +m[1];
         if (r.status === 416) return new Uint8Array(0);
         if (!r.ok) { let msg = `HTTP ${r.status}`; try { msg = (await r.json()).error || msg; } catch { /* not json */ } throw new Error(msg); }
-        if (r.status === 200) total = +(r.headers.get('Content-Length') || 0);
-        return new Uint8Array(await r.arrayBuffer());
+        const u = new Uint8Array(await r.arrayBuffer());
+        if (r.status === 200) {
+          total = u.length;
+          if (u.length <= 32 * MB) cachedAll = u;
+          return u.subarray(a, Math.min(b, u.length));
+        }
+        return u;
       },
       async size() { if (total == null) await s.range(0, 1); return total; },
       async bytes(cap) { const n = await s.size(); if (cap && n > cap) throw new Error(`Too big to open here (${sizeTxt(n)}; the limit is ${sizeTxt(cap)})`); return s.range(0, n); },
@@ -94,13 +124,45 @@
     };
     return s;
   }
-  function memSrc(name, u8, partial) {
+  function memSrc(name, u8, partial, extra) {
     return {
-      name, path: null, mem: true, partial: !!partial,
+      name, path: null, mem: true, partial: !!partial, ...(extra || {}),
       async range(a, b) { return u8.subarray(a, Math.min(b, u8.length)); },
       async size() { return u8.length; },
       async bytes() { return u8; },
       async text(cap = TEXT_CAP) { const cut = u8.length > cap; return { text: decodeText(cut ? u8.subarray(0, cap) : u8, cut || partial), partial: cut || !!partial }; },
+    };
+  }
+  function zipEntrySrc(zipPath, entry) {
+    const leafName = entry.name.split('/').pop() || entry.name;
+    const inlineUrl = ZIP_ENTRY(zipPath, entry.name, false);
+    const dlUrl = ZIP_ENTRY(zipPath, entry.name, true);
+    let loaded = null;
+    async function load(cap) {
+      if (cap && entry.size > cap) throw new Error(`Too big to open inside the archive (${sizeTxt(entry.size)}; the limit is ${sizeTxt(cap)})`);
+      if (!loaded) {
+        loaded = (async () => {
+          const r = await fetch(inlineUrl);
+          if (!r.ok) {
+            let msg = `HTTP ${r.status}`;
+            try { msg = (await r.json()).error || msg; } catch { /* not json */ }
+            throw new Error(msg);
+          }
+          return new Uint8Array(await r.arrayBuffer());
+        })();
+      }
+      return loaded;
+    }
+    return {
+      name: leafName, path: null, mem: true, zipPath, zipEntry: entry.name, url: inlineUrl, downloadUrl: dlUrl,
+      async size() { return loaded ? (await loaded).length : entry.size; },
+      async bytes(cap = 64 * MB) { return load(cap); },
+      async range(a, b) { const u = await load(64 * MB); return u.subarray(a, Math.min(b, u.length)); },
+      async text(cap = TEXT_CAP) {
+        const u = await load(Math.max(cap, 64 * MB));
+        const cut = u.length > cap;
+        return { text: decodeText(cut ? u.subarray(0, cap) : u, cut), partial: cut };
+      },
     };
   }
 
@@ -162,7 +224,8 @@
   const LIB = { mol: '/static/vendor/3dmol/3Dmol-min.js', mammoth: '/static/vendor/mammoth/mammoth.browser.min.js',
     xlsx: '/static/vendor/sheetjs/xlsx.full.min.js', utif: '/static/vendor/utif/UTIF.js', three: '/static/vendor/three/three-viewer.js',
     pdfjs: '/static/vendor/pdfjs/pdf.min.js', pdfjsWorker: '/static/vendor/pdfjs/pdf.worker.min.js',
-    pdfLib: '/static/vendor/pdf-lib/pdf-lib.min.js', edit: '/static/viewers-edit.js' };
+    pdfLib: '/static/vendor/pdf-lib/pdf-lib.min.js', edit: '/static/viewers-edit.js',
+    studio: '/static/studio.js', studioUi: '/static/studio-ui.js' };
   const editHelpers = () => ({ LIB, script, bar, btn, spacer, body, note, ab, extOf, sizeTxt, sniff, parseDelimited, sniffImgMime, decodeTiffCanvas, zipOpen, memSrc, sanitize, wireDoc, mdHtml });
 
   /* ---------------------------------------------------------------- small UI pieces */
@@ -502,8 +565,15 @@
 
   /* ---------------------------------------------------------------- PDF and HTML: from the preview port (its own origin, no API) */
   async function framed(cx, title, sandbox) {
-    if (!cx.src.path) { note(body(cx), `${title} inside an archive`, 'Extract it to open it here.'); return; }
-    const { url } = await api('/api/preview-url?path=' + encodeURIComponent(cx.src.path));
+    let previewReq = null;
+    if (cx.src.path) previewReq = '/api/preview-url?path=' + encodeURIComponent(cx.src.path);
+    else if (cx.src.zipPath && cx.src.zipEntry) previewReq = '/api/preview-url?path=' + encodeURIComponent(cx.src.zipPath) + '&entry=' + encodeURIComponent(cx.src.zipEntry);
+    if (!previewReq) {
+      const b = body(cx, 'kv-scroll');
+      note(b, `${title} inside an archive`, 'Download this file to open it.');
+      return;
+    }
+    const { url } = await api(previewReq);
     const f = document.createElement('iframe');
     f.className = 'kv-frame'; f.title = title;
     if (sandbox) f.setAttribute('sandbox', sandbox);
@@ -512,12 +582,79 @@
     const n = await cx.src.size().catch(() => null);
     cx.info(sizeTxt(n));
   }
-  VIEW.pdf = async (cx) => {
-    if (!cx.src.path) return framed(cx, 'PDF');
+  /* A PDF or a deck in the project opens in the Studio (studio.js): a canvas editor whose document the agents edit too.
+     The plain viewer stays one click away (the Studio's menu), and comes back with the "Studio" button in its bar. */
+  const wantsStudio = (cx) => !!cx.src.path && !(cx.tab && cx.tab.plain) && window.innerWidth > 600;
+  async function studio(cx, plain) {
+    await script(LIB.studio);
+    await script(LIB.studioUi);
+    let inst = null;
+    const back = () => {
+      if (inst) inst.dispose();
+      cx.root.textContent = '';
+      cx.tab.plain = true;
+      plain(cx).then(() => studioButton(cx, plain));
+    };
+    if (!cx.root.isConnected) return;
+    try {
+      inst = await window.KCS.mount(cx, editHelpers(), { classic: back });
+    } catch (e) {                                   // the Studio could not open it (its worker is missing, the app is older): the plain viewer still can
+      console.warn('studio', e);
+      if (!cx.root.isConnected) return;
+      cx.root.textContent = '';
+      await plain(cx);
+      const tb = cx.root.querySelector('.kv-bar');
+      if (tb) { const n = h('span', 'kv-dim', 'Studio unavailable: ' + esc(String(e.message || e).slice(0, 120))); tb.appendChild(n); }
+    }
+  }
+  function studioButton(cx, plain) {
+    const tb = cx.root.querySelector('.kv-bar');
+    if (!tb || !cx.src.path) return;
+    const b = btn('Studio', 'Edit this in the Studio: move, restyle and re-type what is on the page, together with the AI', () => {
+      cx.tab.plain = false;
+      cx.root.textContent = '';
+      studio(cx, plain);
+    });
+    b.classList.add('kv-studio');
+    tb.insertBefore(b, tb.firstChild);
+  }
+  const pdfPlain = async (cx) => {
     await script(LIB.edit);
     return window.KCV_EDIT.pdf(cx, editHelpers());
   };
-  VIEW.html = async (cx) => { await framed(cx, 'Page', 'allow-scripts allow-forms allow-same-origin allow-popups allow-modals'); cx.info('the saved file, as served from the preview port'); };
+  VIEW.pdf = (cx) => (wantsStudio(cx) ? studio(cx, pdfPlain) : pdfPlain(cx).then(() => studioButton(cx, pdfPlain)));
+  VIEW.html = async (cx) => {
+    if (cx.src.path) {
+      await framed(cx, 'Page', 'allow-scripts allow-forms allow-same-origin allow-popups allow-modals');
+      cx.info('the saved file, as served from the preview port');
+      return;
+    }
+    const { text, partial } = await cx.src.text();
+    const tb = bar(cx);
+    const bPrev = btn('Preview', 'Sandboxed HTML preview', () => setMode('preview'));
+    const bSrc = btn('Source', 'HTML source', () => setMode('source'));
+    tb.append(bPrev, bSrc, spacer(), h('span', 'kv-dim', partial ? 'first 4 MB · sandboxed' : 'sandboxed preview'));
+    const host = body(cx, 'kv-split');
+    function setMode(m) {
+      bPrev.classList.toggle('on', m === 'preview');
+      bSrc.classList.toggle('on', m === 'source');
+      host.innerHTML = '';
+      if (m === 'preview') {
+        const f = document.createElement('iframe');
+        f.className = 'kv-frame';
+        f.title = cx.src.name || 'Page';
+        f.setAttribute('sandbox', 'allow-scripts');
+        f.srcdoc = text;
+        host.appendChild(f);
+      } else {
+        const sc = h('div', 'kv-scroll kv-grow');
+        sc.appendChild(h('pre', 'kv-text', esc(text)));
+        host.appendChild(sc);
+      }
+    }
+    setMode('preview');
+    cx.info(`HTML · ${sizeTxt(text.length)}`);
+  };
 
   /* ---------------------------------------------------------------- markdown */
   VIEW.markdown = async (cx) => {
@@ -1178,7 +1315,7 @@
   }
 
   /* ---------------------------------------------------------------- archive listing (tree) with a preview of the chosen entry */
-  function archiveView(cx, entries, label, open, extraNote) {
+  function archiveView(cx, entries, label, open, extraNote, opts = {}) {
     const root = { kids: new Map(), size: 0, files: 0 };
     let total = 0, files = 0;
     for (const e of entries) {
@@ -1195,56 +1332,162 @@
       }
       if (!e.dir) { total += e.size; files++; }
     }
-    const b = body(cx, 'kv-split');
+    const summary = `${label} · ${num(files)} file${files === 1 ? '' : 's'} · ${sizeTxt(total)} unpacked${extraNote ? ' · ' + extraNote : ''}`;
+    const tb = bar(cx);
+    tb.append(h('span', 'kv-dim kv-arch-sum', esc(summary)), spacer());
+    if (opts.downloadUrl) {
+      tb.append(dlLink(opts.downloadUrl, cx.src.name, `Download ${label}`, 'kv-btn kv-dl primary'));
+    } else if (cx.src.bytes) {
+      const dl = h('button', 'kv-btn kv-dl primary', `${DL_ICON}<span>Download ${esc(label)}</span>`);
+      dl.type = 'button';
+      dl.onclick = async () => {
+        dl.disabled = true;
+        try { downloadBytes(await cx.src.bytes(), cx.src.name); }
+        catch (err) { window.KCH?.toast?.(err.message || 'Download failed'); }
+        finally { dl.disabled = false; }
+      };
+      tb.append(dl);
+    }
+    const b = body(cx, 'kv-split kv-arch');
     const list = h('div', 'kv-scroll kv-grow kv-tree');
     const detail = h('div', 'kv-detail');
     detail.hidden = true;
     b.append(list, detail);
     const sorted = (n) => [...n.kids.values()].sort((a, c) => (!!a.leaf - !!c.leaf) || a.name.localeCompare(c.name, undefined, { numeric: true }));
-    const row = (n) => `<span class="nm">${esc(n.name)}</span><span class="sz">${n.leaf ? sizeTxt(n.size) : `${num(n.files)} file${n.files === 1 ? '' : 's'} · ${sizeTxt(n.size)}`}</span>`;
+    const row = (n) => `<span class="nm" title="${esc(n.entry ? n.entry.name : n.name)}">${esc(n.name)}</span><span class="sz">${n.leaf ? sizeTxt(n.size) : `${num(n.files)} file${n.files === 1 ? '' : 's'} · ${sizeTxt(n.size)}`}</span>`;
+    function makeEntryDl(entry, leafName, compact) {
+      if (entry.link || entry.encrypted) return null;
+      if (opts.entryDownloadUrl) {
+        const a = dlLink(opts.entryDownloadUrl(entry), leafName, compact ? '' : 'Download', compact ? 'kv-row-dl' : 'kv-btn kv-dl');
+        a.setAttribute('aria-label', `Download ${leafName}`);
+        a.onclick = (ev) => ev.stopPropagation();
+        return a;
+      }
+      const btnEl = h('button', compact ? 'kv-row-dl' : 'kv-btn kv-dl', DL_ICON + (compact ? '' : '<span>Download</span>'));
+      btnEl.type = 'button';
+      btnEl.title = `Download ${leafName}`;
+      btnEl.setAttribute('aria-label', `Download ${leafName}`);
+      btnEl.onclick = async (ev) => {
+        ev.stopPropagation();
+        btnEl.disabled = true;
+        try { downloadBytes(await open(entry), leafName); }
+        catch (err) { window.KCH?.toast?.(err.message || 'Download failed'); }
+        finally { btnEl.disabled = false; }
+      };
+      return btnEl;
+    }
     function render(n, depth) {
       if (n.leaf) {
         const r = leaf(FILE_ICON + row(n));
         r.classList.add('file');
-        r.onclick = () => { list.querySelectorAll('.kv-row.on').forEach((x) => x.classList.remove('on')); r.classList.add('on'); show(n.entry); };
+        const dl = makeEntryDl(n.entry, n.name, true);
+        if (dl) r.appendChild(dl);
+        r.onclick = (ev) => {
+          if (ev.target.closest('.kv-row-dl')) return;
+          list.querySelectorAll('.kv-row.on').forEach((x) => x.classList.remove('on'));
+          r.classList.add('on');
+          show(n.entry);
+        };
         return r;
       }
       return branch(DIR_ICON + row(n), (kids) => inChunks(sorted(n), kids, (c) => render(c, depth + 1)), depth === 0 && root.kids.size === 1);
     }
     inChunks(sorted(root), list, (c) => render(c, 0));
     let inner = null;
-    async function show(e) {
+    let openSeq = 0;
+    function closeDetail() {
+      openSeq += 1;
       inner?.dispose();
+      inner = null;
+      detail.hidden = true;
+      detail.innerHTML = '';
+      b.classList.remove('kv-detail-open', 'kv-detail-full');
+      list.querySelectorAll('.kv-row.on').forEach((x) => x.classList.remove('on'));
+    }
+    async function show(e) {
+      const seq = ++openSeq;
+      inner?.dispose();
+      inner = null;
+      const leafName = e.name.split('/').pop() || e.name;
       detail.hidden = false;
-      detail.innerHTML = `<div class="kv-dhead"><b>${esc(e.name)}</b><span>${sizeTxt(e.size)}</span><button class="kv-btn" title="Close">×</button></div>`;
-      detail.querySelector('button').onclick = () => { inner?.dispose(); inner = null; detail.hidden = true; };
+      b.classList.add('kv-detail-open');
+      detail.innerHTML = '';
+      const head = h('div', 'kv-dhead');
+      const backBtn = h('button', 'kv-btn kv-back', '← Back');
+      backBtn.type = 'button';
+      backBtn.title = 'Back to archive files';
+      backBtn.onclick = closeDetail;
+      const titleEl = h('b', '', esc(leafName));
+      titleEl.title = e.name;
+      const sizeEl = h('span', 'kv-dsize', sizeTxt(e.size));
+      const dlBtn = makeEntryDl(e, leafName, false);
+      const expBtn = h('button', 'kv-btn kv-exp', b.classList.contains('kv-detail-full') ? 'Split' : 'Expand');
+      expBtn.type = 'button';
+      expBtn.title = 'Toggle full-height preview';
+      expBtn.onclick = () => {
+        const full = b.classList.toggle('kv-detail-full');
+        expBtn.textContent = full ? 'Split' : 'Expand';
+      };
+      const closeBtn = h('button', 'kv-btn kv-close', '×');
+      closeBtn.type = 'button';
+      closeBtn.title = 'Close preview';
+      closeBtn.onclick = closeDetail;
+      head.append(backBtn, titleEl, sizeEl, spacer());
+      if (dlBtn) head.append(dlBtn);
+      head.append(expBtn, closeBtn);
       const host = h('div', 'kv-inner');
-      detail.appendChild(host);
+      host.innerHTML = `<div class="kv-dim pad">Opening ${esc(leafName)}…</div>`;
+      detail.append(head, host);
       try {
         if (e.link) throw new Error('A link to another entry');
-        const bytes = await open(e);
-        inner = mount(host, memSrc(e.name.split('/').pop(), bytes), null, () => {});
-      } catch (err) { note(host, 'Cannot open this entry', err.message); }
+        if (e.encrypted) throw new Error('This entry is encrypted');
+        const src = opts.openSrc ? await opts.openSrc(e) : memSrc(leafName, await open(e), false, opts.entryDownloadUrl ? { downloadUrl: opts.entryDownloadUrl(e) } : null);
+        if (seq !== openSeq) return;
+        host.innerHTML = '';
+        inner = mount(host, src, null, (s) => { if (seq === openSeq && s) sizeEl.textContent = s; });
+      } catch (err) {
+        if (seq !== openSeq) return;
+        host.innerHTML = '';
+        note(host, 'Cannot open this entry', err.message || String(err));
+      }
     }
-    cx.later(() => inner?.dispose());
-    cx.info(`${label} · ${num(files)} files · ${sizeTxt(total)} unpacked${extraNote ? ' · ' + extraNote : ''}`);
+    cx.later(() => { openSeq += 1; inner?.dispose(); });
+    cx.info(summary);
   }
   const FILE_ICON = '<svg class="fi" viewBox="0 0 16 16"><path d="M9 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V6z"/><path d="M9 2v4h4"/></svg>';
   const DIR_ICON = '<svg class="fi" viewBox="0 0 16 16"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/></svg>';
 
   VIEW.zip = async (cx) => {
+    if (cx.src.path) {
+      try {
+        const r = await api(ZIP_LIST(cx.src.path));
+        const extra = r.truncated ? 'first 50,000 entries' : '';
+        archiveView(cx, r.entries || [], 'ZIP', (e) => zipEntrySrc(cx.src.path, e).bytes(), extra, {
+          downloadUrl: RAW_DL(cx.src.path),
+          entryDownloadUrl: (e) => ZIP_ENTRY(cx.src.path, e.name, true),
+          openSrc: (e) => zipEntrySrc(cx.src.path, e),
+        });
+        return;
+      } catch { /* fall back to client-side Range reader */ }
+    }
     const z = await zipOpen(cx.src);
-    archiveView(cx, z.entries, 'ZIP', (e) => z.read(e));
+    archiveView(cx, z.entries, 'ZIP', (e) => z.read(e), '', {
+      downloadUrl: cx.src.downloadUrl || (cx.src.path ? RAW_DL(cx.src.path) : null),
+    });
   };
   VIEW.tar = async (cx) => {
     const stream = cx.src.path ? (await fetch(cx.src.url)).body : new Blob([await cx.src.bytes()]).stream();
     const { entries, stopped } = await tarList(stream, false);
-    archiveView(cx, entries, 'TAR', (e) => cx.src.range(e.off, e.off + e.size), stopped && 'listing stopped after ' + stopped);
+    archiveView(cx, entries, 'TAR', (e) => cx.src.range(e.off, e.off + e.size), stopped && 'listing stopped after ' + stopped, {
+      downloadUrl: cx.src.downloadUrl || (cx.src.path ? RAW_DL(cx.src.path) : null),
+    });
   };
   VIEW.targz = async (cx) => {
     const raw = cx.src.path ? (await fetch(cx.src.url)).body : new Blob([await cx.src.bytes()]).stream();
     const { entries, stopped } = await tarList(raw.pipeThrough(new DecompressionStream('gzip')), true);
-    archiveView(cx, entries, 'TAR.GZ', async (e) => { if (!e.data) throw new Error('Too big to open inside a compressed archive'); return e.data; }, stopped && 'listing stopped after ' + stopped);
+    archiveView(cx, entries, 'TAR.GZ', async (e) => { if (!e.data) throw new Error('Too big to open inside a compressed archive'); return e.data; }, stopped && 'listing stopped after ' + stopped, {
+      downloadUrl: cx.src.downloadUrl || (cx.src.path ? RAW_DL(cx.src.path) : null),
+    });
   };
   VIEW.gz = async (cx) => {
     const inner = cx.src.name.replace(/\.(gz|gzip|bgz)$/i, '') || 'file';
@@ -1308,7 +1551,7 @@
   }
   const fillOf = (n, theme) => { if (!n) return undefined; if (kid(n, 'noFill')) return null; const sf = kid(n, 'solidFill'); if (sf) return color(sf.firstElementChild, theme); const gf = kid(n, 'gradFill'); if (gf) return color(desc(gf, 'gs')?.firstElementChild, theme); return undefined; };
 
-  VIEW.pptx = async (cx) => {
+  const pptxPlain = async (cx) => {
     const u8 = await cx.src.bytes(300 * MB);
     const z = await zipOpen(memSrc(cx.src.name, u8));
     const files = new Map(z.entries.map((e) => [e.name, e]));
@@ -1572,6 +1815,8 @@
       window.KCV_EDIT.attachPptx(cx, editHelpers(), { u8, slideBindings, slideCount: ids.length });
     }
   };
+
+  VIEW.pptx = (cx) => (wantsStudio(cx) ? studio(cx, pptxPlain) : pptxPlain(cx).then(() => studioButton(cx, pptxPlain)));
 
   /* ---------------------------------------------------------------- fonts */
   let fontSeq = 0;
@@ -1875,7 +2120,7 @@
     };
     const run = async () => {
       let v = viewer || kind(src.name)?.viewer;
-      if (!v || v === 'html' && src.mem) {
+      if (!v) {
         const head = await src.range(0, 8192);
         v = looksText(head) ? 'text' : 'hex';
       }
@@ -1914,5 +2159,5 @@
     return mount(host, fileSrc(tab.path, tab.kind === 'text' ? tab : null), tab, info, v, hooks).dispose;
   }
 
-  window.KCV = { kind, defaultMode, render };
+  window.KCV = { kind, defaultMode, render, studioScripts: async () => { await script(LIB.studio); await script(LIB.studioUi); } };
 })();

@@ -211,5 +211,11 @@
   // ---- Chat sections (optional) ---------------------------------------------------------------------------------------
   // "sections": [{"id": "general", "name": "General"}, {"id": "work", "name": "Work"}, {"id": "personal", "name": "Personal"}],
   // "section_rules": [{"section": "work", "pattern": "\\b(sprint|release|deploy)\\b"}],
-  // "cleanup_rules": {"archive_prompts": ["^\\[auto\\]"], "archive_folders": ["[\\\\/]runs[\\\\/]"]}
+  // "cleanup_rules": {"archive_prompts": ["^\\[auto\\]"], "archive_folders": ["[\\\\/]runs[\\\\/]"]},
+
+  // ---- The Studio (posters, PDFs, presentations) ----------------------------------------------------------------------
+  // "user": the name the user's own canvas edits are logged under (agents see it in the changelog).
+  // "python": a Python with pymupdf, python-pptx and lxml if you already have one, instead of the venv
+  // install.py --with-studio makes.
+  // "studio": {"user": "user", "python": "~/venvs/studio/bin/python"}
 }

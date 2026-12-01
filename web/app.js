@@ -1940,6 +1940,7 @@ function onEvent(ev) {
   if (ev.type === 'runtime') { runtimeEvent(ev.runtime); return; }
   if (ev.type === 'statuses' && ev.statuses) { S.statuses = ev.statuses; paintModel(); KCH.onStatuses?.(); return; }
   if (ev.type === 'file') { window.KCF?.onFileEvent(ev); return; }
+  if (ev.type === 'studio' || ev.type === 'studio_saved' || ev.type === 'studio_open') { window.KCS?.onEvent(ev); return; }   // the poster and deck editor (studio.js)
   if (ev.type === 'sections_changed') { KCH.loadChats?.(); return; }
   if (ev.type === 'burn_alert') {
     S.burnAlerts = Array.isArray(ev.alerts) ? ev.alerts : (ev.alert ? [ev.alert] : []);

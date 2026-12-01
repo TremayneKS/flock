@@ -10,11 +10,13 @@ import os
 import queue
 import re
 import shutil
+import socket
 import sys
 import threading
 import time
 import traceback
 import urllib.parse
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -387,6 +389,26 @@ class Handler(BaseHTTPRequestHandler):
         if ms >= SLOW_MS:
             _log_slow(f"server {method} {self.path[:180]} status={status} ms={ms:.0f}")
 
+    def do_HEAD(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if not self._guard(False):
+            return
+        try:
+            q = self._q()
+            if path == "/api/files/raw":
+                return self._raw(safe_path(q.get("path")), download=q.get("download") == "1", head_only=True)
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        except (ValueError, PermissionError, FileNotFoundError):
+            self.send_response(400)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        except Exception:
+            self.send_response(500)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
     def do_GET(self):
         t0 = time.perf_counter()
         path = urllib.parse.urlsplit(self.path).path
@@ -477,20 +499,88 @@ class Handler(BaseHTTPRequestHandler):
             return self._bytes(b"not found", "text/plain", 404)
         self._bytes(target.read_bytes(), TYPES.get(target.suffix.lower(), "application/octet-stream"))
 
-    def _raw(self, p):
+    def _content_disposition(self, name, attachment=True):
+        leaf = os.path.basename(str(name or "").replace("\\", "/")).replace("\r", "").replace("\n", "").strip() or "download"
+        ascii_name = "".join(ch if 32 <= ord(ch) < 127 and ch not in '"\\;' else "_" for ch in leaf) or "download"
+        quoted = urllib.parse.quote(leaf, safe="")
+        kind = "attachment" if attachment else "inline"
+        return f'{kind}; filename="{ascii_name}"; filename*=UTF-8\'\'{quoted}'
+
+    def _raw(self, p, download=False, head_only=False):
         """A file's bytes for the file viewers, streamed, with HTTP Range (media seeking, reading the start or end of a big
-        file). Only images, audio and video keep their type; everything else is plain text. The sandbox policy means even an
-        SVG opened on its own can never run script as the app."""
+        file). Only images, audio and video keep their type; everything else is plain text (or octet-stream when downloaded).
+        The sandbox policy means even an SVG opened on its own can never run script as the app."""
+        if not p.is_file():
+            return self._json({"error": "Not a file"}, 404)
+        try:
+            self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
+        if download:
+            st = p.stat()
+            size = st.st_size
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(size))
+            self.send_header("Content-Disposition", self._content_disposition(p.name, attachment=True))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", "sandbox; default-src 'none'")
+            self.end_headers()
+            if head_only:
+                return
+            try:
+                self.connection.settimeout(15.0)
+                with p.open("rb") as f:
+                    first = f.read(1 << 16)
+                    if first:
+                        self.wfile.write(first)
+                        self.wfile.flush()
+                    while True:
+                        chunk = f.read(1 << 18)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+            except (ConnectionError, OSError, TimeoutError):
+                self.close_connection = True
+            finally:
+                try:
+                    self.connection.settimeout(self.timeout)
+                except OSError:
+                    pass
+            return
+        st = p.stat()
+        size = st.st_size
         ctype = RAW_TYPES.get(p.suffix.lower()) or mimetypes.guess_type(p.name)[0] or ""
-        if not ctype.startswith(("image/", "audio/", "video/")):
+        is_media = ctype.startswith(("image/", "audio/", "video/"))
+        is_av = ctype.startswith(("audio/", "video/"))
+        if not is_media:
             ctype = "text/plain; charset=utf-8"
-        size = p.stat().st_size
+        etag = f'W/"{st.st_mtime_ns:x}-{size:x}"'
+        rng = (self.headers.get("Range") or "").strip()
+        cc = "private, max-age=60" if is_media else "no-store"
+        if is_media and not rng:
+            inm = (self.headers.get("If-None-Match") or "").strip()
+            if inm and (inm == etag or etag in [x.strip() for x in inm.split(",")]):
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", cc)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                return
+        open_cap = 4 << 20
         start, end, status = 0, size - 1, 200
-        m = re.fullmatch(r"bytes=(\d*)-(\d*)", (self.headers.get("Range") or "").strip())
+        m = re.fullmatch(r"bytes=(\d*)-(\d*)", rng)
         if m and (m.group(1) or m.group(2)):
             if m.group(1):
                 start = int(m.group(1))
-                end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+                if m.group(2):
+                    end = min(int(m.group(2)), size - 1)
+                elif is_av:
+                    end = min(size - 1, start + open_cap - 1)
+                else:
+                    end = size - 1
             else:
                 start = max(0, size - int(m.group(2)))
             if start >= size or start > end:
@@ -504,24 +594,119 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(max(0, end - start + 1)))
         self.send_header("Accept-Ranges", "bytes")
+        self.send_header("ETag", etag)
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cc)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:")
         self.end_headers()
+        if head_only:
+            return
         try:
+            self.connection.settimeout(15.0)
             with p.open("rb") as f:
                 f.seek(start)
                 left = end - start + 1
+                if left > 0:
+                    first = f.read(min(left, 1 << 16))
+                    if first:
+                        self.wfile.write(first)
+                        self.wfile.flush()
+                        left -= len(first)
                 while left > 0:
                     chunk = f.read(min(left, 1 << 18))
                     if not chunk:
                         break
                     self.wfile.write(chunk)
                     left -= len(chunk)
-        except (ConnectionError, OSError):
+        except (ConnectionError, OSError, TimeoutError):
             self.close_connection = True      # the browser stopped reading (a video seeking): nothing to report
+        finally:
+            try:
+                self.connection.settimeout(self.timeout)
+            except OSError:
+                pass
+
+    def _zip_list(self, p):
+        if not p.is_file():
+            return self._json({"error": "Not a file"}, 404)
+        try:
+            with zipfile.ZipFile(p, "r") as zf:
+                infos = zf.infolist()
+                truncated = len(infos) > 50000
+                entries = [
+                    {
+                        "name": zi.filename,
+                        "size": zi.file_size,
+                        "csize": zi.compress_size,
+                        "method": zi.compress_type,
+                        "dir": zi.is_dir(),
+                        "encrypted": bool(zi.flag_bits & 0x1),
+                        "date": list(zi.date_time),
+                    }
+                    for zi in infos[:50000]
+                ]
+        except (zipfile.BadZipFile, OSError, RuntimeError) as e:
+            return self._json({"error": f"Not a valid ZIP archive: {e}"}, 400)
+        return self._json({"path": str(p), "size": p.stat().st_size, "entries": entries, "truncated": truncated})
+
+    def _zip_entry(self, p, entry, download=False):
+        if not p.is_file():
+            return self._json({"error": "Not a file"}, 404)
+        if not entry or "\x00" in entry:
+            return self._json({"error": "Missing entry name"}, 400)
+        try:
+            zf = zipfile.ZipFile(p, "r")
+        except (zipfile.BadZipFile, OSError) as e:
+            return self._json({"error": f"Not a valid ZIP archive: {e}"}, 400)
+        try:
+            try:
+                zi = zf.getinfo(entry)
+            except KeyError:
+                return self._json({"error": "Archive entry not found"}, 404)
+            if zi.is_dir():
+                return self._json({"error": "Archive entry is a folder"}, 400)
+            if zi.flag_bits & 0x1:
+                return self._json({"error": "This entry is encrypted"}, 400)
+            try:
+                stream = zf.open(zi, "r")
+                first = stream.read(1 << 18)
+            except (NotImplementedError, RuntimeError, zipfile.BadZipFile, OSError, ValueError) as e:
+                return self._json({"error": f"Cannot read archive entry: {e}"}, 400)
+            leaf = os.path.basename(zi.filename.replace("\\", "/")) or "file"
+            ext = Path(leaf).suffix.lower()
+            if download:
+                ctype = "application/octet-stream"
+            else:
+                ctype = RAW_TYPES.get(ext) or mimetypes.guess_type(leaf)[0] or ""
+                if not ctype.startswith(("image/", "audio/", "video/")):
+                    ctype = "application/octet-stream"
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(zi.file_size))
+            if download:
+                self.send_header("Content-Disposition", self._content_disposition(leaf, attachment=True))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:")
+            self.end_headers()
+            try:
+                with stream:
+                    if first:
+                        self.wfile.write(first)
+                    while True:
+                        chunk = stream.read(1 << 18)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+            except (ConnectionError, OSError):
+                self.close_connection = True
+        finally:
+            try:
+                zf.close()
+            except OSError:
+                pass
 
     def _get(self, path, q):
         if path == "/api/build":
@@ -598,7 +783,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"path": str(p), "text": data.decode("utf-8", "replace"), "mtime": st.st_mtime,
                                "crlf": b"\r\n" in data[:20000]})
         if path == "/api/files/raw":
-            return self._raw(safe_path(q.get("path")))
+            return self._raw(safe_path(q.get("path")), download=q.get("download") == "1")
+        if path == "/api/files/zip-list":
+            return self._zip_list(safe_path(q.get("path")))
+        if path == "/api/files/zip-entry":
+            return self._zip_entry(safe_path(q.get("path")), q.get("entry") or "", download=q.get("download") == "1")
         if path == "/api/files/search":
             root = safe_path(q.get("root"))
             needle = (q.get("q") or "").lower()
@@ -616,7 +805,10 @@ class Handler(BaseHTTPRequestHandler):
                     break
             return self._json({"files": out})
         if path == "/api/preview-url":
-            return self._json({"url": preview.url_for(safe_path(q.get("path")))})
+            p = safe_path(q.get("path"))
+            entry = q.get("entry") or ""
+            url = preview.url_for_zip_entry(p, entry) if entry else preview.url_for(p)
+            return self._json({"url": url})
         if path == "/api/runtime":
             return self._json(runtime.status())
         if path == "/api/endpoints/health":
@@ -636,6 +828,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(meetings.status() if q.get("fresh") == "1" else meetings.status_cached())
         if path == "/api/burn":
             return self._json(burn_monitor.snapshot())
+        if path.startswith("/api/studio/"):              # the poster, PDF and presentation editor (studio.py)
+            from . import studio
+            return studio.http_get(self, path, q)
         if path.startswith("/api/computer/"):            # the Computer tool's questions, banner and settings
             return self._json(computer.http_get(path, q))
         if path == "/api/subagents/presets":
@@ -685,6 +880,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(sections.ai_manage(b.get("args") or {}, chat=ch, emit=em))
         if path.startswith("/api/sections/"):
             return sections.http_post(self, path, b)
+        if path.startswith("/api/studio/"):               # the poster, PDF and presentation editor, and its agent tools
+            from . import studio
+            return studio.http_post(self, path, b)
         if path.startswith("/api/computer/"):             # Computer tool: answers, Stop, settings; calls from servers/computer.py
             return self._json(computer.http_post(path, self.headers, b))
         if path == "/api/subagents/presets":

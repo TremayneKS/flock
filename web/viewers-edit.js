@@ -2041,7 +2041,7 @@
   const PDF_SIZES = [[10, '10 pt'], [12, '12 pt'], [14, '14 pt'], [16, '16 pt'], [20, '20 pt'], [24, '24 pt'], [32, '32 pt'], [48, '48 pt']];
 
   async function pdfEditor(cx, H) {
-    if (!cx.src.path) { H.note(H.body(cx), 'PDF inside an archive', 'Extract it to open or annotate it here.'); return; }
+    const readOnly = !cx.src.path;
     let origBytes = await cx.src.bytes(100 * MB);
     await H.script(H.LIB.pdfjs);
     window.pdfjsLib.GlobalWorkerOptions.workerSrc = H.LIB.pdfjsWorker;
@@ -2150,7 +2150,10 @@
       nativeBtn.classList.toggle('on', nativeMode);
       if (nativeMode) {
         scroller.hidden = true;
-        const { url } = await api('/api/preview-url?path=' + encodeURIComponent(cx.src.path));
+        const reqUrl = cx.src.path
+          ? '/api/preview-url?path=' + encodeURIComponent(cx.src.path)
+          : '/api/preview-url?path=' + encodeURIComponent(cx.src.zipPath) + '&entry=' + encodeURIComponent(cx.src.zipEntry);
+        const { url } = await api(reqUrl);
         nativeFrame = document.createElement('iframe');
         nativeFrame.className = 'kv-frame'; nativeFrame.title = 'PDF';
         nativeFrame.src = url + (url.includes('?') ? '&' : '?') + 't=' + Date.now();
@@ -2161,22 +2164,32 @@
       }
     });
 
-    tools.append(
-      mkTool('pan', 'Pan', 'Scroll and read normally'),
-      mkTool('pen', 'Draw', 'Freehand pen'),
-      mkTool('hl', 'Highlight', 'Translucent highlighter'),
-      mkTool('rect', 'Rect', 'Drag to draw a rectangle'),
-      mkTool('arrow', 'Arrow', 'Drag to draw an arrow'),
-      mkTool('text', 'Text', 'Click on page to add styled text note'),
-      mkTool('erase', 'Erase', 'Click or drag over annotations to erase'),
-      sep(),
-      ...swatches, customCol, sizeSel, textOpts, sep(),
-      H.btn('−', 'Zoom out', () => setZoom(Math.max(0.6, +(scale - 0.25).toFixed(2)))),
-      zl,
-      H.btn('+', 'Zoom in', () => setZoom(Math.min(3, +(scale + 0.25).toFixed(2)))),
-      sep(),
-      undoBtn, redoBtn, clearBtn, H.spacer(), nativeBtn, saveBtn
-    );
+    if (readOnly) {
+      tools.append(
+        H.btn('−', 'Zoom out', () => setZoom(Math.max(0.6, +(scale - 0.25).toFixed(2)))),
+        zl,
+        H.btn('+', 'Zoom in', () => setZoom(Math.min(3, +(scale + 0.25).toFixed(2)))),
+        H.spacer(),
+        ...(cx.src.zipPath && cx.src.zipEntry ? [nativeBtn] : [])
+      );
+    } else {
+      tools.append(
+        mkTool('pan', 'Pan', 'Scroll and read normally'),
+        mkTool('pen', 'Draw', 'Freehand pen'),
+        mkTool('hl', 'Highlight', 'Translucent highlighter'),
+        mkTool('rect', 'Rect', 'Drag to draw a rectangle'),
+        mkTool('arrow', 'Arrow', 'Drag to draw an arrow'),
+        mkTool('text', 'Text', 'Click on page to add styled text note'),
+        mkTool('erase', 'Erase', 'Click or drag over annotations to erase'),
+        sep(),
+        ...swatches, customCol, sizeSel, textOpts, sep(),
+        H.btn('−', 'Zoom out', () => setZoom(Math.max(0.6, +(scale - 0.25).toFixed(2)))),
+        zl,
+        H.btn('+', 'Zoom in', () => setZoom(Math.min(3, +(scale + 0.25).toFixed(2)))),
+        sep(),
+        undoBtn, redoBtn, clearBtn, H.spacer(), nativeBtn, saveBtn
+      );
+    }
     setTool('pan');
 
     function hasAnyAnnots() {

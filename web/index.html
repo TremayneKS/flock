@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/visuals.css">
 <link rel="stylesheet" href="/static/viewers.css">
+<link rel="stylesheet" href="/static/studio.css">
 <link rel="stylesheet" href="/static/computer.css">
 <link rel="stylesheet" href="/static/sheets.css">
 <link rel="stylesheet" href="/static/group-chat.css">
@@ -88,6 +89,7 @@
       <div id="treeWrap">
         <div class="treehead"><span id="treeRoot"></span><div class="spacer"></div>
           <button class="iconbtn sm" id="newFileBtn" title="New file"><svg viewBox="0 0 16 16"><path d="M9 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V6z"/><path d="M9 2v4h4M8 8.5v3M6.5 10h3"/></svg></button>
+          <button class="iconbtn sm" id="newStudioBtn" title="New poster or presentation"><svg viewBox="0 0 16 16"><rect x="2.5" y="3" width="11" height="8" rx="1.2"/><path d="M8 11v2.5M5.5 13.5h5M8 5.2v3.6M6.2 7h3.6"/></svg></button>
           <button class="iconbtn sm" id="newDirBtn" title="New folder"><svg viewBox="0 0 16 16"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/><path d="M8 7v4M6 9h4"/></svg></button>
           <button class="iconbtn sm" id="refreshTree" title="Refresh"><svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.8h-2.8"/></svg></button>
         </div>
@@ -99,6 +101,7 @@
         <div id="editor"><div class="empty">Open a file from the tree</div></div>
         <div id="edBar"><span id="edInfo"></span><div class="spacer"></div>
           <div class="seg sm" id="edMode" hidden><button data-m="view">View</button><button data-m="source">Source</button></div>
+          <a class="link" id="edDownload" hidden download>Download</a>
           <button class="link" id="edPreview" hidden>Preview</button>
           <button class="link" id="edRef">Add to chat</button>
           <button class="link" id="edSave" disabled>Save</button></div>

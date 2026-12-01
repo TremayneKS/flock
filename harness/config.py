@@ -369,6 +369,14 @@ def get():
         return copy.deepcopy(_cfg)
 
 
+def peek():
+    """Fast read-only view of the loaded config without copy.deepcopy. Callers must never mutate it."""
+    with _lock:
+        if _cfg is None:
+            load()
+        return _cfg
+
+
 def save(cfg):
     """Write config.json: only the differences from the defaults and the profile."""
     global _cfg

@@ -1697,8 +1697,8 @@ def mcp_server(chat, meta):
     harness_chats, and (inside a subagent chat) harness_parent_context + harness_report_to_main."""
     can_spawn = offered(meta)
     is_sub = bool((meta or {}).get("sub_of"))
-    if not can_spawn and not is_sub:
-        return None
+    if not can_spawn and not is_sub and (meta or {}).get("mode") == "assistant":
+        return None                                 # an assistant chat has no file tools, on purpose
     spec_file = chat.dir / "harness-agent-tool.json"
     if can_spawn and not spec_file.exists():
         spec_file.parent.mkdir(parents=True, exist_ok=True)
@@ -1708,6 +1708,8 @@ def mcp_server(chat, meta):
                     "KCH_AGENT_CHAT": chat.id, "KCH_AGENT_SPEC": str(spec_file),
                     "KCH_AGENT_CAN_SPAWN": "1" if can_spawn else "0",
                     "KCH_AGENT_IS_SUB": "1" if is_sub else "0",
+                    # a chat with neither still gets the server, for the Studio's tools alone (studio_get_state, ...)
+                    "KCH_AGENT_BASE": "1" if (can_spawn or is_sub) else "0",
                     "KCH_AGENT_TIMEOUT": str(CLI_WAIT_S)}}
 
 

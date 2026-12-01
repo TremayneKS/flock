@@ -1,0 +1,7 @@
+# The Studio (posters, PDFs and presentations: harness/studio_worker.py). Optional: python install.py --with-studio puts
+# it in KCH_HOME/tools/studio-venv. Without it the Studio uses the first Python on this computer that already has
+# PyMuPDF and python-pptx (profile: "studio": {"python": "..."} names one).
+pymupdf==1.28.2
+python-pptx==1.0.2
+pillow==12.3.0
+fonttools==4.66.1

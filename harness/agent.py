@@ -758,6 +758,13 @@ def user_message(chat, meta, text, files, level=None):
     note = subagents.detached_note(chat.id)        # subagents this message cut loose: tell the model they still run
     if note:
         model += "\n\n" + note
+    try:                                           # a poster, PDF or deck open beside this chat that the user edited by hand
+        from . import studio
+        snote = studio.chat_note(chat.id)
+    except Exception:
+        snote = ""
+    if snote:
+        model += "\n\n" + snote
     if model != text:
         msg["model_content"] = model
     return msg

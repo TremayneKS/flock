@@ -39,10 +39,18 @@ cloud of its own: it talks only to the model you connect and the websites the ag
   nested groups, multi-select, archive/cleanup with one-click Undo, chat **Forking** across any engine, a file tree you can drag
   files from into the message, a code editor (CodeMirror), and a live preview of the project's pages.
   <br><br><img src="docs/screenshots/chat-and-live-preview.png" alt="Chat on the left, a live preview of the project's page on the right" width="820"><br><br>
-- **A viewer for every common file.** Images (zoom and pan), PDF (view and annotate), video and audio, rendered markdown, CSV and genomics
-  tables (VCF, BED, GFF, SAM), JSON and XML trees, Jupyter notebooks, Word, Excel and PowerPoint, ZIP and TAR archives,
-  3D models (glTF, STL, OBJ, PLY), molecules (PDB, mmCIF, SDF, MOL2, XYZ), FASTA/FASTQ statistics, fonts, SQLite tables,
-  and a hex view for anything else. Text files switch between View and Source. All offline.
+- **Studio: a shared poster, PDF and presentation editor.** Open any `.pdf` or `.pptx` (or create a new poster or deck from
+  the file tree) in an interactive canvas editor shared live between you and your agents: drag, resize, rotate, restyle,
+  re-type text, reorder layers, edit slide animations, undo/redo, and export to PDF, PPTX or PNG. Agents read your canvas
+  selection and hand edits and update the open document in place via `studio_get_state`, `studio_apply_ops` and `studio_new`
+  (or `tools/studio.py`), with revision conflict protection so agent changes never clobber yours. Install its optional worker
+  with `python install.py --with-studio` (PyMuPDF + python-pptx); without it, PDFs and decks still open in the built-in viewer
+  and annotator.
+- **A viewer and editor for every common file.** Images (zoom and pan), PDF (Studio canvas editor plus quick annotation and
+  read-only archive viewing), video and audio, rendered markdown, editable CSV and genomics tables (VCF, BED, GFF, SAM),
+  JSON and XML trees, Jupyter notebooks, editable Word, Excel and PowerPoint, ZIP and TAR archives (browse, preview PDFs/HTML/images
+  and download individual entries or whole archives), 3D models (glTF, STL, OBJ, PLY), molecules (PDB, mmCIF, SDF, MOL2, XYZ),
+  FASTA/FASTQ statistics, fonts, SQLite tables, and a hex view for anything else. Text files switch between View and Source. All offline.
   <br><br><img src="docs/screenshots/file-viewers.png" alt="Built-in viewers and editors: an editable CSV table, a 3D model, rendered Markdown and a JSON tree" width="820"><br><br>
 - **The tools a coding agent needs:** Read, Write, Edit, Bash, Glob, Grep, WebSearch, WebFetch, a real Browser
   (Playwright: open, click, type, screenshot, console, and a check that reads chart text from canvases), View (native vision),
@@ -61,8 +69,9 @@ cloud of its own: it talks only to the model you connect and the websites the ag
   Claude.ai data export on the chat list (or Settings > Import), or sync Claude Code and Codex sessions from this computer.
 - **Updates itself from GitHub**: checks for a new version on start and every 12 hours (can be turned off), shows what's new,
   and updates in one click with backup and rollback.
-- **Optional extras:** local **speech to text** (live streaming Whisper on your computer via `--with-dictation`), a **model-server
-  launcher** (start, switch and stop local/remote model servers via `profile.json`), and **Meetings** (built into Flock via `--with-meetings`).
+- **Optional extras:** **Studio** (poster, PDF and presentation canvas editor via `--with-studio`), local **speech to text**
+  (live streaming Whisper on your computer via `--with-dictation`), a **model-server launcher** (start, switch and stop
+  local/remote model servers via `profile.json`), and **Meetings** (built into Flock via `--with-meetings`).
 
 ## Quick start
 
@@ -161,10 +170,11 @@ new version on the same port; running turns and model servers carry on across th
   `harness/servers/computer.py` the desktop Computer tool MCP server. [AGENTS.md](AGENTS.md) (CLAUDE.md imports it) maps
   the code for AI coding agents.
 - Tests (all run against isolated temp `KCH_HOME` folders via `tools/testhome.py`, never touching live user data):
-  `tools/test_public_release.py`, `tools/test_group_chat.py`, `tools/test_cli_turn_finish.py`, `tools/test_interrupted_tool_calls.py`,
-  `tools/test_subagent_tools.py`, `tools/test_visual_rule.py`, `node tools/test_visuals.mjs`,
-  `tools/test_fork.py`, `tools/test_steer.py`, `tools/test_resume.py`, `tools/test_chat_import.py`, `tools/test_computer.py`,
-  `tools/test_dictation.py`, `tools/test_never_down.py`, `tools/smoke.py`.
+  `tools/test_public_release.py`, `tools/test_studio_editor.py`, `tools/test_zip_viewer.py`, `tools/test_group_chat.py`,
+  `tools/test_cli_turn_finish.py`, `tools/test_interrupted_tool_calls.py`, `tools/test_subagent_tools.py`,
+  `tools/test_visual_rule.py`, `node tools/test_visuals.mjs`, `tools/test_fork.py`, `tools/test_steer.py`,
+  `tools/test_resume.py`, `tools/test_chat_import.py`, `tools/test_computer.py`, `tools/test_dictation.py`,
+  `tools/test_never_down.py`, `tools/smoke.py`.
 - `tools/publish.py scan` checks the repository for secrets, keys, emails, and personal paths.
 - Dependencies are pinned in `deps/`; `python tools/lock_deps.py` regenerates them from `requirements-*.txt` and `mcp.PLAYWRIGHT_MCP`.
 - The editor bundle `web/editor/cm.js` is prebuilt (`cd tools/editor && npm ci && node build.mjs`); the 3D viewer bundle

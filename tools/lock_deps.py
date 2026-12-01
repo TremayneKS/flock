@@ -45,6 +45,7 @@ def main():
     # relative paths only: uv writes them into the locks' "via" comments
     run([uv, *common, "requirements-search.txt", "-o", "deps/search.lock"])
     run([uv, *common, "requirements-dictation.txt", "-o", "deps/dictation.lock"])
+    run([uv, *common, "requirements-studio.txt", "-o", "deps/studio.lock"])
     with tempfile.TemporaryDirectory() as t:
         (Path(t) / "cuda.txt").write_text("\n".join(CUDA) + "\n", encoding="utf-8")
         run([uv, *common, "cuda.txt", "-o", DEPS / "dictation-cuda.lock"], cwd=t)

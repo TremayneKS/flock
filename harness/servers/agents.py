@@ -144,9 +144,40 @@ def call_sub_helper(rid, suffix, args):
     send({"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": text or "done"}], "isError": err}})
 
 
+def studio_specs():
+    """The Studio's tools (poster, PDF and presentation editing): harness/studio_tools.py, plain data."""
+    try:
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import studio_tools
+        return [dict(t) for t in studio_tools.TOOLS]
+    except Exception:
+        return []
+
+
+def call_studio(rid, name, args):
+    base = os.environ.get("KCH_AGENT_URL", "")
+    url = base.rsplit("/api/", 1)[0] + "/api/studio/tool" if "/api/" in base else ""
+    try:
+        res = post("", {"name": name, "args": args, "chat": os.environ.get("KCH_AGENT_CHAT")}, timeout=600, full_url=url)
+        text, err = str(res.get("text") or res.get("error") or ""), not res.get("ok")
+    except Exception as e:
+        body = ""
+        try:
+            body = e.read().decode("utf-8", "replace")[:400]
+        except Exception:
+            pass
+        text, err = f"Error: the Studio did not answer ({e.__class__.__name__}: {body or e})", True
+    send({"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": text or "done"}], "isError": err}})
+
+
 def main():
     can_spawn = os.environ.get("KCH_AGENT_CAN_SPAWN", "1") != "0"
     is_sub = os.environ.get("KCH_AGENT_IS_SUB", "0") == "1"
+    base_tools = os.environ.get("KCH_AGENT_BASE", "1") != "0"     # "0": a chat that gets this server for the Studio's tools alone
+    studio = studio_specs()
+    studio_names = {t["name"] for t in studio}
     for raw in sys.stdin.buffer:
         try:
             msg = json.loads(raw.decode("utf-8", "replace"))
@@ -161,16 +192,21 @@ def main():
             tlist = []
             if can_spawn:
                 tlist.append(spec())
-            tlist.append(chats_spec())
+            if base_tools:
+                tlist.append(chats_spec())
             if is_sub:
                 tlist.append(parent_context_spec())
                 tlist.append(report_main_spec())
+            tlist.extend(studio)
             send({"jsonrpc": "2.0", "id": rid, "result": {"tools": tlist}})
         elif method == "tools/call":
             p = msg.get("params") or {}
             tname = p.get("name")
             targs = p.get("arguments") or {}
-            if tname == "harness_chats":
+            if tname in studio_names:
+                threading.Thread(target=call_studio, args=(rid, tname, targs), daemon=True).start()
+                continue
+            if tname == "harness_chats" and base_tools:
                 threading.Thread(target=call_chats, args=(rid, targs), daemon=True).start()
                 continue
             if tname == "harness_parent_context" and is_sub:

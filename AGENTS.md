@@ -96,6 +96,12 @@ User-facing docs: README.md, INSTALL.md, examples/profile.example.json.
     `store.py` chats (paged reads for long ones: `Chat.window`). `groups.py` chat groups (KCH_HOME/groups.json + `group`
     in each chat.json); `chat_import.py` also reads the Claude desktop app's own session list (titles, which session a
     fork or side session came from) when it is there, and finds forks from their copied start when it is not.
+  - `studio.py` + `studio_worker.py` + `studio_pdf.py` + `studio_pptx.py` + `studio_draw.py` + `studio_tools.py` the Studio:
+    a shared poster, PDF and presentation canvas editor (`web/studio.js`, `web/studio-ui.js`, `web/studio.css`) whose open
+    scene is edited live by both the user and agents (`studio_get_state`, `studio_apply_ops`, `studio_new` via MCP in
+    `servers/agents.py` or CLI `tools/studio.py`). Heavy PDF/PPTX parsing and rendering run in a separate optional worker
+    venv (`KCH_HOME/tools/studio-venv`, installed with `python install.py --with-studio`, locked in `deps/studio.lock`),
+    keeping the main app stdlib-only.
   - `selfupdate.py` the app updating itself from GitHub (check every 12 h with ETags, git fast-forward or verified
     release zip with backup and rollback, restart). `version.py` VERSION + the repository address (`REPO_URL`,
     written by `tools/publish.py --repo-url`). `updates.py` the tools' update checks (llama.cpp, Playwright, pip).
@@ -110,11 +116,14 @@ User-facing docs: README.md, INSTALL.md, examples/profile.example.json.
   live inline thinking/tool streaming, model-family styling, trace inspection).
   `chat-list.js` the chat list (groups, nested forks, drag and drop, right-click menus, multi-select).
   `dictation.js` + `dictation-worklet.js` the mic: live text in the composer, or the browser's own recognition (opt-in).
-  - `viewers.js` + `viewers.css` the file pane's viewers (images, PDF, media, markdown, tables, JSON/XML trees, notebooks,
-    Office, archives, 3D models, molecules, fonts, SQLite, sequences, hex). Libraries in `web/vendor/<lib>/` (version and
+  - `viewers.js` + `viewers-edit.js` + `viewers.css` the file pane's viewers and in-place editors (images, PDF via Studio or
+    quick annotator, media, markdown, tables, JSON/XML trees, notebooks, Word/Excel/PowerPoint, ZIP/TAR archives with entry
+    preview and download, 3D models, molecules, fonts, SQLite, sequences, hex). Libraries in `web/vendor/<lib>/` (version and
     license in each `SOURCE.txt`) load only when a file needs them; `web/vendor/three/three-viewer.js` is built from
     `tools/three`. Nothing a viewed file holds may run as the app: rendered HTML goes through DOMPurify, SVG only as an
-    `<img>` data: URL, PDF and HTML from the preview port, and `/api/files/raw` answers with a sandbox CSP.
+    `<img>` data: URL, PDF and HTML (including ZIP entries via `/__zip/`) from the preview port, and `/api/files/raw` answers
+    with a sandbox CSP.
+  - `studio.js` + `studio-ui.js` + `studio.css` the Studio canvas editor UI for `.pdf` and `.pptx` files and new posters/decks.
 - `install.py` sets up the tools in `KCH_HOME/tools` (or `KCH_TOOLS`) from the pinned locks in `deps/` and self-tests;
   optional parts register in its `OPTIONAL` list (`--with-NAME`). `run.py` starts the app (`--after PID`: a restart).
 - `VERSION` MAJOR.MINOR.PATCH; a release = tag vX.Y.Z + a GitHub release (its notes are the app's "what's new").

@@ -53,11 +53,25 @@ What it does: makes a Python virtual environment in `~/.flock/tools/search-venv`
 downloads Playwright's Chromium for the Browser tool only if neither Chrome nor Edge is installed (several hundred MB,
 in Playwright's own cache), then starts the app on a spare port and stops it again. About 250 MB in all otherwise.
 
-Options: `--check` (report only), `--with-dictation` (speech to text for the mic button, live as you speak: faster-whisper, plus
-NVIDIA's CUDA libraries when an NVIDIA GPU is present; the Whisper models, small for the live words and large-v3-turbo for
-the final text, about 2 GB together, download on first use. Without it, Settings > General can switch the mic to the
-browser's own speech recognition, which sends your audio to Google's servers),
+Options: `--check` (report only), `--with-studio` (the Studio poster, PDF and presentation canvas editor: PyMuPDF and
+python-pptx in `~/.flock/tools/studio-venv`, about 150 MB), `--with-dictation` (speech to text for the mic button, live as
+you speak: faster-whisper, plus NVIDIA's CUDA libraries when an NVIDIA GPU is present; the Whisper models, small for the
+live words and large-v3-turbo for the final text, about 2 GB together, download on first use. Without it, Settings > General
+can switch the mic to the browser's own speech recognition, which sends your audio to Google's servers),
 `--with-meetings` (Meetings for the Meetings button, see below), `--no-search`, `--no-browser`, `--no-test`.
+
+### Optional: Studio (`--with-studio`)
+
+```bash
+python install.py --with-studio
+```
+
+Sets up a Python virtual environment in `~/.flock/tools/studio-venv` from `deps/studio.lock` (PyMuPDF, python-pptx, Pillow,
+lxml; about 150 MB) for the shared poster, PDF and presentation canvas editor. If another Python on your machine already has
+`pymupdf`, `python-pptx` and `lxml`, Flock detects it automatically (or point `"studio": {"python": "..."}` at it in
+`profile.json`). Without it, PDFs and presentations still open in the built-in plain viewer and annotator.
+
+Check: the `Studio (posters, PDFs, presentations)` line says `OK`.
 
 ### Optional: meetings (`--with-meetings`)
 

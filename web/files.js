@@ -122,6 +122,10 @@
     } catch (err) { toast(err.message); }
   }
   $('newFileBtn').onclick = () => newEntry(F.sel && F.kids.has(norm(F.sel)) ? F.sel : F.root, false);
+  if ($('newStudioBtn')) $('newStudioBtn').onclick = async () => {          // a new poster or presentation, made in the Studio
+    if (!window.KCS?.newDialog) { await window.KCV.studioScripts(); }
+    window.KCS.newDialog(F.sel && F.kids.has(norm(F.sel)) ? F.sel : F.root);
+  };
   $('newDirBtn').onclick = () => newEntry(F.sel && F.kids.has(norm(F.sel)) ? F.sel : F.root, true);
   $('refreshTree').onclick = refreshSoon;
 
@@ -195,6 +199,17 @@
     const host = $('editor');
     F.unview?.(); F.unview = null;
     $('edPreview').hidden = !(t && /\.html?$/i.test(t.path));
+    const dl = $('edDownload');
+    if (dl) {
+      if (t && t.path) {
+        dl.hidden = false;
+        dl.href = '/api/files/raw?path=' + encodeURIComponent(t.path) + '&download=1';
+        dl.setAttribute('download', base(t.path));
+      } else {
+        dl.hidden = true;
+        dl.removeAttribute('href');
+      }
+    }
     $('edSave').disabled = !(t && t.dirty);
     $('edInfo').textContent = t ? `‎${t.path}${t.kind === 'text' ? ' · ' + langOf(t.path) + (t.crlf ? ' · CRLF' : '') : ''}‎` : '';   // marks: the start is cut, not the end
     const modes = $('edMode');
@@ -274,6 +289,7 @@
     refreshSoon();
     const t = F.tabs.find((x) => norm(x.path) === norm(ev.path));
     if (t && t.kind === 'view' && F.cur === t) {
+      if (window.KCS?.cur?.alive && norm(window.KCS.cur.path) === norm(t.path)) return;      // the Studio follows its own document
       if (t._justSaved && Date.now() - t._justSaved < 2500) return;
       if (t.dirty) { toast(`${base(t.path)} changed on disk; you have unsaved edits`); return; }
       clearTimeout(F.viewTimer);
