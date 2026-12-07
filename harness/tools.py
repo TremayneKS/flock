@@ -91,14 +91,20 @@ SPECS = {
                     query=S("What to search for", True), kind=S('"web" (default), "news" or "papers" (research papers)')),
     "WebFetch": _p("Fetch a web page as clean text.", url=S("http(s) URL", True),
                    start=I("Character offset to continue from")),
-    "Browser": _p("Drive a headless browser to check pages you built. Actions: open (a url, or a file path: it is served "
-                  "over http for you), snapshot (page structure with "
-                  "refs), click (ref), type (ref, text, submit), press (key), console (errors and logs), eval (script: "
-                  "a JS function body that returns a value), screenshot, resize (width, height), back, close.",
+    "Browser": _p("Drive a real browser to check pages you built (the user can watch it live in the Browser tab). "
+                  "Actions: open (a url, or a file path: it is served over http for you), snapshot (the page's text and "
+                  "numbered elements), click (ref, or x and y), type (ref, text, submit), press (key, e.g. Enter or "
+                  "Control+a), scroll (direction), select (ref, text), upload (ref, path), console (errors and logs), "
+                  "eval (script: a JS function body that returns a value), screenshot, resize (width, height), back, "
+                  "forward, reload, wait (seconds), close.",
                   action=S("One of the actions above", True), url=S("For open"),
-                  ref=S("Element ref from the latest snapshot (click, type)"), element=S("What the element is, in words"),
-                  text=S("Text to type"), submit=B("Press Enter after typing"), key=S('Key for press, e.g. "Enter"'),
-                  script=S("For eval, e.g. return document.title"), width=I("For resize"), height=I("For resize")),
+                  ref=S("Element number (or ref) from the latest snapshot"), element=S("What the element is, in words"),
+                  text=S("Text to type, or the option to select"), submit=B("Press Enter after typing"),
+                  key=S('Key for press, e.g. "Enter", "Tab", "Control+a"'),
+                  script=S("For eval, e.g. return document.title"), width=I("For resize"), height=I("For resize"),
+                  x=I("For click: page x in pixels (from a screenshot)"), y=I("For click: page y in pixels"),
+                  direction=S('For scroll: "down" (default), "up", "left" or "right"'),
+                  path=S("For upload: the file to attach"), seconds=I("For wait")),
     "TodoWrite": _p("Keep a short task list for multi-step work. Send the whole list each time.",
                     todos={"type": "array", "description": "The tasks", "_req": True,
                            "items": {"type": "object", "properties": {
@@ -770,23 +776,88 @@ BROWSER_HUNG = ("The page stopped responding, so the browser was restarted (fres
                 "that in the code, then open the page again.")
 
 
+def browser_engine():
+    """Which browser the Browser tool drives: "builtin" (browser.py: a real Chrome, Edge or Chromium you can watch in
+    the Browser tab), "playwright" (the Playwright MCP server, headless) or "" (neither is there)."""
+    from . import browser
+    want = str(config.peek().get("browser_engine") or "").strip().lower()
+    builtin = browser.available()
+    if want == "playwright" and mcp.available("browser"):
+        return "playwright"
+    if builtin:
+        return "builtin"
+    return "playwright" if mcp.available("browser") else ""
+
+
+def _browser_url(ctx, url):
+    """A url as given, or a project file's preview-server url (file:// pages cannot load their own scripts)."""
+    url = str(url or "").strip()
+    if not url:
+        raise ToolError("url is needed")
+    if url.lower().startswith("file:"):
+        url = urllib.parse.unquote(re.sub(r"^file:/*", "", url, flags=re.I))
+        if re.match(r"^[a-zA-Z]:", url) is None and not url.startswith("/"):
+            url = "/" + url
+    m = re.match(r"^([^?#]*)(.*)$", url, re.S)           # "result.html?q=1#top": the file, then what goes after it
+    path, tail = m.group(1), m.group(2)
+    has_scheme = re.match(r"^[a-z][a-z0-9+.-]*://", url, re.I) or \
+        re.match(r"^(about|data|blob|javascript|view-source|chrome|mailto):", url, re.I)
+    host_port = re.match(r"^[\w.-]+:\d+(/|$)", url)    # localhost:3000/x is a site, not a file
+    is_path = not has_scheme and not host_port and path and (
+        re.match(r"^[a-zA-Z]:[\\/]", path) or path.startswith("/") or (ctx.cwd / path).exists())
+    return preview_url(ctx, str(resolve(ctx, path))) + tail if is_path else url
+
+
+BUILTIN_ACTS = {"open", "navigate", "snapshot", "read", "click", "type", "press", "scroll", "hover", "select", "upload",
+                "console", "eval", "screenshot", "resize", "back", "forward", "reload", "wait", "close"}
+
+
+def t_browser_builtin(ctx, a):
+    from . import browser
+    act = (a.get("action") or "").lower().strip()
+    if act not in BUILTIN_ACTS:
+        raise ToolError(f"unknown action {act!r}; use one of {', '.join(sorted(BUILTIN_ACTS - {'navigate', 'read'}))}")
+    args = {k: v for k, v in a.items() if k != "action" and v not in (None, "")}
+    if act in ("open", "navigate"):
+        args["url"] = _browser_url(ctx, a.get("url"))
+    if act == "upload":
+        if not a.get("path"):
+            raise ToolError("path is needed (the file to attach)")
+        args["path"] = str(resolve(ctx, a["path"]))
+    if act in ("click", "type", "select", "hover") and not (a.get("ref") or a.get("element")) and \
+            not (act == "click" and a.get("x") is not None and a.get("y") is not None) and not (act == "type" and a.get("text")):
+        raise ToolError("ref is needed (take a snapshot first and use an element's number)")
+    try:
+        out = browser.SESSION.action(act, args)
+    except browser.Hung:
+        raise ToolError(BROWSER_HUNG) from None
+    except browser.BrowserError as e:
+        raise ToolError(str(e)) from None
+    text = out.get("text") or "done"
+    if act in CANVAS_ACTS:
+        text += canvas_report(ctx, builtin=True)
+    result = {"text": clip(text.strip(), 14_000, ctx, "browser")}
+    if out.get("jpeg"):
+        d = config.DATA / "browser"
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / f"shot-{int(time.time() * 1000)}.jpg"
+        f.write_bytes(out["jpeg"])
+        result["text"] += f"\nScreenshot saved: {f}"
+        result["ui"] = {"image": str(f)}
+        result["image"] = f
+    return result
+
+
 def t_browser(ctx, a):
+    if browser_engine() == "builtin":
+        return t_browser_builtin(ctx, a)
     act = (a.get("action") or "").lower().strip()
     tool = BROWSER_MAP.get(act)
     if not tool:
         raise ToolError(f"unknown action {act!r}; use one of {', '.join(sorted(set(BROWSER_MAP) - {'navigate'}))}")
     args = {}
     if act in ("open", "navigate"):
-        url = a.get("url") or ""
-        if not url:
-            raise ToolError("url is needed")
-        if url.lower().startswith("file:"):            # Playwright blocks file://: serve the file over http instead
-            url = urllib.parse.unquote(re.sub(r"^file:/*", "", url, flags=re.I))
-        is_path = re.match(r"^[a-zA-Z]:[\\/]", url) or url.startswith("/") or \
-            (not re.match(r"^[a-z][a-z0-9+.-]*://", url, re.I) and (ctx.cwd / url.split("?")[0]).exists())
-        if is_path:
-            url = preview_url(ctx, str(resolve(ctx, url)))
-        args = {"url": url}
+        args = {"url": _browser_url(ctx, a.get("url"))}
     elif act in ("click", "type"):
         if not a.get("ref"):
             raise ToolError("ref is needed (take a snapshot first)")
@@ -861,15 +932,21 @@ def t_browser(ctx, a):
 CANVAS_ACTS = {"open", "navigate", "snapshot", "click", "type", "press", "back", "wait"}
 
 
-def canvas_report(ctx):
+def canvas_report(ctx, builtin=False):
     """What each <canvas> on the page holds, in words: charts are pixels, so DOM snapshots cannot inspect their drawn
     values directly. Uses window.__kchCanvas from browser_init.js (fill share, colours, drawn text)."""
     try:
-        res = mcp.server("browser").call("browser_evaluate", {"function": "() => window.__kchCanvas ? window.__kchCanvas() : []"},
-                                         timeout=15, cancel=ctx.cancel)
-        raw, _, err = mcp.text_of(res)
-        m = re.search(r"### Result\s*\n(.*?)(?=\n### |\Z)", raw, re.S)
-        items = json.loads(m.group(1).strip()) if (m and not err) else []
+        if builtin:
+            from . import browser
+            with browser.SESSION.lock:
+                items = browser.SESSION._eval("window.__kchCanvas ? window.__kchCanvas() : []", timeout=15) \
+                    if browser.SESSION._alive() else []
+        else:
+            res = mcp.server("browser").call("browser_evaluate", {"function": "() => window.__kchCanvas ? window.__kchCanvas() : []"},
+                                             timeout=15, cancel=ctx.cancel)
+            raw, _, err = mcp.text_of(res)
+            m = re.search(r"### Result\s*\n(.*?)(?=\n### |\Z)", raw, re.S)
+            items = json.loads(m.group(1).strip()) if (m and not err) else []
     except Exception:
         return ""
     if not isinstance(items, list) or not items:

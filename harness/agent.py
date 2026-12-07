@@ -224,7 +224,8 @@ def system_prompt(meta, ep, names=None):
         ("Edit", "- Edit changes part of a file you have Read; Write makes a new file or replaces a whole one."),
         ("Bash", "- Bash runs commands: tests, builds, git, scripts (background for servers)."),
         ("Browser", "- Browser opens web pages, or an HTML file by its path (served over http for you, no server needed): "
-                    "snapshot, click, type, console, eval."),
+                    "snapshot, click, type, console, eval. The user can watch it in the Browser tab. Use WebSearch and "
+                    "WebFetch to look things up; Browser is for checking and using pages."),
         ("WebSearch", "- WebSearch and WebFetch look things up online."),
         ("View", "- View opens an image file (a screenshot, a plot, a picture the user sent) so you can inspect it directly."),
         ("Computer", "- Computer uses an app on the user's screen (not for files or commands): screenshot first, act with "
@@ -338,7 +339,7 @@ def tool_list(meta):
     from . import mcp
     if not mcp.available("web"):
         names = [n for n in names if n not in ("WebSearch", "WebFetch")]
-    if not mcp.available("browser"):
+    if not tools.browser_engine():                            # the built-in browser or Playwright's
         names = [n for n in names if n != "Browser"]
     return names
 

@@ -1,7 +1,8 @@
 """Set up Flock. The app itself needs only Python 3.11+; this script adds what its built-in tools use, checks the
 rest, and starts the app once to prove it works.
 
-  python install.py                    the usual install: web search + the Browser tool
+  python install.py                    the usual install: web search + the Browser tool (built in: it drives Chrome,
+                                       or Edge or Chromium; Node.js + Playwright only when none of them is installed)
   python install.py --check            report what is there, install nothing
   python install.py --with-dictation   also an optional part (all of them: see OPTIONAL below, or --help)
   python install.py --with-meetings    also Meetings for the Meeting button (live transcript, notes, an assistant per
@@ -9,8 +10,8 @@ rest, and starts the app once to prove it works.
   python install.py --no-search --no-browser   skip those parts
 
 Everything goes in KCH_HOME/tools (default ~/.flock/tools; KCH_TOOLS or the profile's tools_dir move it). Nothing
-is installed globally except Playwright's Chromium (in Playwright's shared cache, only when Chrome and Edge are both
-missing). Safe to run again: finished parts are checked and skipped; a part whose pinned versions changed is redone.
+is installed globally except Playwright's Chromium (in Playwright's shared cache, only when Chrome, Edge and Chromium
+are all missing). Safe to run again: finished parts are checked and skipped; a part whose pinned versions changed is redone.
 
 Pinned and verified: Python packages come from deps/*.lock (every package and dependency at an exact version with the
 sha256 of its files: pip --require-hashes), the Browser tool from deps/browser (package-lock.json with npm's sha512
@@ -241,10 +242,26 @@ def chromium_missing_libs(node, pw_cli):
     return sorted(missing)
 
 
-def setup_browser(skip):
+def check_builtin_browser():
+    """The built-in Browser (harness/browser.py) needs nothing installed: only Chrome, Edge or Chromium on the machine."""
+    from harness import browser
+    name = "Browser tool (built-in)"
+    kind, path = browser.find(config.get())
+    if path:
+        report("OK", name, f"drives {browser.NAMES.get(kind, kind)} ({path}); watch it in the Browser tab")
+        return True
+    report("INFO", name, "no Chrome, Edge or Chromium found: install Google Chrome to use it and its Browser tab "
+           "(until then the Browser tool uses Playwright, below)")
+    return False
+
+
+def setup_browser(skip, builtin=False):
     name = "Browser tool (Playwright MCP)"
     if skip:
         return report("OK", name, "skipped (--no-browser)")
+    if builtin and (config.get().get("browser_engine") or "").lower() != "playwright":
+        return report("OK", name, "not needed: the built-in Browser is used (Node.js and Playwright are only for "
+                      "computers without Chrome, Edge or Chromium, or with \"browser_engine\": \"playwright\")")
     node = check_node()
     if not node:
         return report("WARN", name, "needs Node.js (see the line above)")
@@ -453,7 +470,7 @@ def main():
     check_git()
     check_shell()
     setup_search(a.no_search)
-    setup_browser(a.no_browser)
+    setup_browser(a.no_browser, builtin=check_builtin_browser())
     for opt, _, setup in OPTIONAL:
         setup(getattr(a, "with_" + opt.replace("-", "_")))
     check_subscriptions()

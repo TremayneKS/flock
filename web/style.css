@@ -474,6 +474,29 @@ body.dragging iframe, body.dragging-h iframe { pointer-events: none; }
 .urlbar input { flex: 1; min-width: 0; height: 28px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--surface); font-size: 12.5px; outline: 0; font-family: var(--mono); }
 .urlbar input:focus { border-color: var(--accent-line); }
 #prevFrame { flex: 1; width: 100%; border: 0; background: #fff; }
+/* the Browser tab (browser.js): the built-in browser, live */
+#rightTabs .br-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-left: 6px; vertical-align: 1px; }
+#rightTabs .br-dot[hidden] { display: none; }
+.brbar { gap: 4px; }
+.brbar input { margin: 0 4px; }
+.brbar .iconbtn.on { color: var(--accent-text); background: var(--accent-soft); }
+#brView { flex: 1; min-height: 0; position: relative; display: flex; align-items: flex-start; justify-content: center; overflow: hidden; background: var(--surface); outline: 0; }
+#brView:focus #brImg { box-shadow: 0 0 0 2px var(--accent-line); }   /* keys go to the page: ring the page, not the blank under it */
+#brImg { display: block; max-width: 100%; max-height: 100%; user-select: none; -webkit-user-drag: none; background: #fff; box-shadow: 0 0 0 1px var(--line); }
+#brImg[hidden] { display: none; }
+#brEmpty { margin: auto; max-width: 340px; padding: 24px; text-align: center; color: var(--soft); font-size: 13px; line-height: 1.55; }
+#brEmpty b { color: var(--ink); font-weight: 600; }
+#brEmpty[hidden] { display: none; }
+.br-load { position: absolute; z-index: 1; left: 0; top: 0; height: 2px; width: 30%; background: var(--accent); animation: brload 1.1s linear infinite; }
+.br-load[hidden] { display: none; }
+@keyframes brload { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+#brFoot { display: flex; gap: 8px; align-items: center; min-height: 30px; padding: 5px 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--soft); flex: none; }
+#brTitle { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+#brTitle.bad { color: var(--red); }
+@media (min-width: 821px) {
+  body.br-wide #shell:not(.noright) { grid-template-columns: 0 0 minmax(340px, 1fr) 1px minmax(0, 66%); }
+  body.br-wide #shell:not(.noright) #side, body.br-wide #shell:not(.noright) #gSide { display: none; }
+}
 #pane-notes { padding: 12px 14px; gap: 18px; overflow: auto; }
 .notes-sec { display: flex; flex-direction: column; gap: 6px; }
 .notes-sec h3 { font-size: 13px; }

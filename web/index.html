@@ -82,6 +82,7 @@
       <button data-tab="files" class="on">Files</button>
       <button data-tab="preview">Preview</button>
       <button data-tab="notes">Notes</button>
+      <button data-tab="browser" id="brTab" title="The built-in browser: watch the agent use it, or use it yourself">Browser<span class="br-dot" id="brDot" hidden></span></button>
       <div class="spacer"></div>
       <button id="rightClose" class="iconbtn" title="Hide this panel"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
     </div>
@@ -110,6 +111,23 @@
     <div class="tabpane" id="pane-preview" hidden>
       <div class="urlbar"><input id="prevUrl" placeholder="A project file or http://localhost:5173" spellcheck="false"><button class="link" id="prevGo">Open</button><button class="link" id="prevReload">Reload</button></div>
       <iframe id="prevFrame" title="Preview" sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-modals"></iframe>
+    </div>
+    <div class="tabpane" id="pane-browser" hidden>
+      <div class="urlbar brbar">
+        <button class="iconbtn sm" id="brBack" title="Back" disabled><svg viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button>
+        <button class="iconbtn sm" id="brFwd" title="Forward" disabled><svg viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></button>
+        <button class="iconbtn sm" id="brReload" title="Reload" disabled><svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.8h-2.8"/></svg></button>
+        <input id="brUrl" placeholder="An address, localhost:5173 or a project file" spellcheck="false" autocomplete="off">
+        <button class="link" id="brGo">Open</button>
+        <button class="iconbtn sm" id="brWide" title="Wider: more room for the page"><svg viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg></button>
+        <button class="iconbtn sm" id="brClose" title="Close the browser" disabled><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+      </div>
+      <div id="brView" tabindex="0">
+        <div class="br-load" id="brLoad" hidden></div>
+        <img id="brImg" alt="The page in the built-in browser" draggable="false" hidden>
+        <div id="brEmpty"></div>
+      </div>
+      <div id="brFoot"><span id="brTitle"></span><div class="spacer"></div><span id="brWho" class="muted"></span></div>
     </div>
     <div class="tabpane" id="pane-notes" hidden>
       <div class="notes-sec"><h3>This chat's notes</h3><p class="muted">The model keeps these with the Notes tool. They survive compaction. You can edit them.</p>
@@ -140,6 +158,7 @@
 <script src="/static/dictation.js"></script>
 <script src="/static/viewers.js"></script>
 <script src="/static/files.js"></script>
+<script src="/static/browser.js"></script>
 <script src="/static/settings.js"></script>
 <script src="/static/chat-import.js"></script>
 <script src="/static/computer.js"></script>

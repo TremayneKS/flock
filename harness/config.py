@@ -141,7 +141,11 @@ DEFAULTS = {
     "path_extra": [],                 # folders put in front of PATH for the Bash tool
     "deny_extra": [],                 # extra path patterns (regex) the tools must never read
     "playwright_mcp": "",             # path to @playwright/mcp's cli.js (default: tools/node_modules/...)
-    "browser_channel": "",            # chrome, msedge or chromium for the Browser tool (default: whichever is installed)
+    "browser_channel": "",            # chrome, msedge or chromium for the Browser tool (default: Chrome, else Edge, else Chromium)
+    "browser_engine": "",             # the Browser tool: "" = Flock's built-in browser (watch it in the Browser tab) when
+                                      # Chrome, Edge or Chromium is installed, else Playwright; or "builtin" / "playwright"
+    "browser_path": "",               # the built-in Browser: a Chromium-based browser's program file (default: found for you)
+    "browser_downloads": "",          # where the built-in Browser saves downloads (default FLOCK_HOME/browser/downloads)
     "search_python": "",              # a Python with the search server's packages (default: tools/search-venv)
     "mcp": {},                        # extra MCP servers: {"name": {"command", "args", "env", "enabled"}}
     "skills": [],                     # [{"name", "path" (folder with SKILL.md), "source"}]

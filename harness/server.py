@@ -833,12 +833,67 @@ class Handler(BaseHTTPRequestHandler):
             return studio.http_get(self, path, q)
         if path.startswith("/api/computer/"):            # the Computer tool's questions, banner and settings
             return self._json(computer.http_get(path, q))
+        if path.startswith("/api/browser/"):             # the built-in Browser (browser.py) and its tab in the right panel
+            return self._browser_get(path, q)
         if path == "/api/subagents/presets":
             return self._json({"presets": subagents.presets(), "models": subagents.model_lines()})
         if path == "/api/project-notes":
             p = store.project_notes_path(q.get("project") or "")
             return self._json({"text": p.read_text(encoding="utf-8") if p.exists() else "", "path": str(p)})
         self._json({"error": "unknown"}, 404)
+
+    def _browser_get(self, path, q):
+        from . import browser
+        ses = browser.SESSION
+        if path == "/api/browser/state":
+            return self._json(ses.status())
+        if path in ("/api/browser/frame", "/api/browser/shot"):
+            # frame: waits (up to 8 s) for a picture newer than ?after=, so the tab's live view is one request per frame
+            if path == "/api/browser/frame" and ses._alive():
+                n, img = ses.wait_frame(int(q.get("after") or 0), timeout=8)
+            else:
+                n, img = ses.frame, ses.img
+            if not img:
+                self.send_response(204)
+                self.send_header("X-Frame", str(n))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(img)))
+            self.send_header("X-Frame", str(n))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(img)
+            return
+        return self._json({"error": "unknown"}, 404)
+
+    def _browser_action(self, b):
+        from . import browser
+        act = str(b.get("action") or "").strip().lower()
+        allowed = {"open", "back", "forward", "reload", "close", "pointer", "wheel", "key", "text", "snapshot", "resize"}
+        if act not in allowed:
+            return self._json({"error": f"unknown action {act!r}"}, 400)
+        args = {k: b[k] for k in ("url", "x", "y", "dx", "dy", "button", "clicks", "key", "text", "width", "height") if k in b}
+        if act == "open":
+            u = str(args.get("url") or "").strip()
+            if u.lower().startswith("file:"):
+                u = urllib.parse.unquote(re.sub(r"^file:/*", "", u, flags=re.I))
+                u = u if re.match(r"^[a-zA-Z]:", u) or u.startswith("/") else "/" + u
+            if re.match(r"^[a-zA-Z]:[\\/]", u) or (u.startswith("/") and not u.startswith("//")):
+                p = safe_path(u)                         # a project file: through the preview server, like Preview
+                if not p.exists():
+                    return self._json({"error": f"no file at {u}", "state": browser.SESSION.status()}, 400)
+                u = preview.url_for(p)
+            args["url"] = u
+        try:
+            browser.SESSION.action(act, args)
+        except browser.BrowserError as e:
+            return self._json({"error": str(e), "state": browser.SESSION.status()}, 400)
+        return self._json({"ok": True, "state": browser.SESSION.status()})
 
     def _post(self, path, q):
         if path == "/api/dictate":
@@ -885,6 +940,8 @@ class Handler(BaseHTTPRequestHandler):
             return studio.http_post(self, path, b)
         if path.startswith("/api/computer/"):             # Computer tool: answers, Stop, settings; calls from servers/computer.py
             return self._json(computer.http_post(path, self.headers, b))
+        if path == "/api/browser/action":                 # the Browser tab: the person's own clicks, keys and address bar
+            return self._browser_action(b)
         if path == "/api/subagents/presets":
             p = subagents.save_preset(b.get("name"), b.get("model"), b.get("instructions") or "",
                                       b.get("effort") or "", pid=b.get("id"))
@@ -1224,6 +1281,20 @@ class Handler(BaseHTTPRequestHandler):
             agent.hub.unsubscribe(q)
 
 
+def _browser_events():
+    """The built-in Browser's state (address, title, loading, open) reaches every open page as {"type": "browser"}.
+    New pictures alone are not sent: the Browser tab fetches those itself, only while it is showing."""
+    from . import browser
+    last = {}
+
+    def send(st):
+        key = {k: v for k, v in st.items() if k != "frame"}
+        if key != last.get("v"):
+            last["v"] = key
+            agent.hub.publish({"type": "browser", **st})
+    browser.SESSION.listen(send)
+
+
 def main():
     for s in (sys.stdout, sys.stderr):
         try:
@@ -1239,6 +1310,7 @@ def main():
     preview.register(config.WORKSPACE)
     preview.serve()
     srv = preview.Server(("127.0.0.1", config.PORT), Handler)
+    _browser_events()
     updates.check_later()
     selfupdate.on_restart = srv.shutdown        # Settings > Updates > Restart: stop serving, a new copy takes over
     selfupdate.check_later()
@@ -1257,6 +1329,11 @@ def main():
         if selfupdate.restarting:               # running turns stop writing; their records stay for the new copy, and
             resume.leaving = True               # their commands and background jobs keep running through the restart
         mcp.stop_all()
+        try:
+            from . import browser
+            browser.SESSION.close()             # the built-in Browser's Chrome and its temporary profile
+        except Exception:
+            pass
         if not selfupdate.restarting:
             tools.stop_jobs()
         dictation.stop()

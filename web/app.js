@@ -317,7 +317,7 @@ function toolLabel(name, raw) {
     case 'Grep': return `${a.pattern || ''}${a.glob ? '  ' + a.glob : ''}`;
     case 'WebSearch': return a.query || (a.queries || []).join(' | ');
     case 'WebFetch': return a.url || '';
-    case 'Browser': return [a.action, a.url || a.element || a.ref || a.key || a.script || ''].filter(Boolean).join(' ');
+    case 'Browser': return [a.action, a.url || a.element || a.ref || a.key || a.script || a.direction || a.path || (a.x != null && a.y != null ? `${a.x}, ${a.y}` : '')].filter(Boolean).join(' ');
     case 'TodoWrite': return `${(a.todos || []).filter((t) => t.status === 'completed').length}/${(a.todos || []).length} done`;
     case 'Notes': return a.replace !== undefined ? 'rewrite' : a.add ? a.add.split('\n')[0].slice(0, 120) : 'read';
     case 'Skill': return a.name || '';
@@ -1940,6 +1940,7 @@ function onEvent(ev) {
   if (ev.type === 'runtime') { runtimeEvent(ev.runtime); return; }
   if (ev.type === 'statuses' && ev.statuses) { S.statuses = ev.statuses; paintModel(); KCH.onStatuses?.(); return; }
   if (ev.type === 'file') { window.KCF?.onFileEvent(ev); return; }
+  if (ev.type === 'browser') { window.KCB?.onState(ev); return; }          // the built-in browser (browser.js)
   if (ev.type === 'studio' || ev.type === 'studio_saved' || ev.type === 'studio_open') { window.KCS?.onEvent(ev); return; }   // the poster and deck editor (studio.js)
   if (ev.type === 'sections_changed') { KCH.loadChats?.(); return; }
   if (ev.type === 'burn_alert') {

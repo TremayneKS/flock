@@ -9,7 +9,8 @@ Held here (each case in a process of its own; the "live" folder is a path that i
 - KCH_DATA cannot route around it (KCH_HOME wins in config.py, and the guard looks at the folder actually used);
 - config.load() checks again, for a test that points config.DATA elsewhere after the import;
 - a temp folder and a marked test home are allowed; the app itself (not a test) is not affected;
-- tools/testhome.py gives a test a fresh temp KCH_HOME, removes KCH_DATA, sets KCH_TEST, and keeps a KCH_HOME that is
+- tools/testhome.py gives a test a fresh temp KCH_HOME, removes KCH_DATA and a KCH_PROFILE outside the test's own
+  folders (the machine's profile names its model server and the launcher's state folder), sets KCH_TEST, and keeps a KCH_HOME that is
   already a temp folder or a test home;
 - every tools/test_*.py imports tools/testhome.py before anything from harness."""
 import os
@@ -112,6 +113,21 @@ class TestHome(unittest.TestCase):
         keep = SCRATCH / "already-temp"
         rc, out = run(code, {"KCH_HOME": str(keep)}, "test_fake.py")
         self.assertIn("HOME " + str(keep), out, "a temp KCH_HOME the test chose is kept")
+
+    def test_testhome_drops_the_machines_own_profile(self):
+        code = ("import sys, os\nsys.path.insert(0, %r)\nimport testhome\n"
+                "print('PROFILE', os.environ.get('KCH_PROFILE'), os.environ.get('FLOCK_PROFILE'))\n"
+                "from harness import config\nprint('PATH', config.PROFILE_PATH)\nprint('STATE', config.STATE)\n" % str(TOOLS))
+        live_profile = LIVE / "profile.json"
+        rc, out = run(code, {"KCH_PROFILE": str(live_profile), "FLOCK_PROFILE": str(live_profile)}, "test_fake.py")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("PROFILE None None", out, "a profile outside the test's folders is not used")
+        path = re.search(r"PATH (.+)", out).group(1).strip()
+        self.assertTrue(testhome.ok(Path(path).parent), path)
+        self.assertTrue(testhome.ok(re.search(r"STATE (.+)", out).group(1).strip()), out)
+        own = SCRATCH / "own-profile.json"
+        rc, out = run(code, {"KCH_PROFILE": str(own)}, "test_fake.py")
+        self.assertIn("PROFILE " + str(own), out, "a profile the test made in a temp folder is kept")
 
     def test_every_test_imports_testhome_before_harness(self):
         missing = []

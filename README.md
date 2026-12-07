@@ -37,7 +37,8 @@ cloud of its own: it talks only to the model you connect and the websites the ag
   <br><br><img src="docs/screenshots/visuals-and-subagent.png" alt="A chat with stat tiles, a stacked bar chart, a callout and a sortable table, plus a DeepSeek subagent the main model called" width="820"><br><br>
 - **Chat, files and preview side by side.** A collapsible chat list with editable **Sections** (`General`, `Work`, `Personal`),
   nested groups, multi-select, archive/cleanup with one-click Undo, chat **Forking** across any engine, a file tree you can drag
-  files from into the message, a code editor (CodeMirror), and a live preview of the project's pages.
+  files from into the message, a code editor (CodeMirror), a live preview of the project's pages, and a **Browser** tab that shows the agent's browser
+  live (you can click, scroll and type in it too, or go somewhere with its address bar).
   <br><br><img src="docs/screenshots/chat-and-live-preview.png" alt="Chat on the left, a live preview of the project's page on the right" width="820"><br><br>
 - **Studio: a shared poster, PDF and presentation editor.** Open any `.pdf` or `.pptx` (or create a new poster or deck from
   the file tree) in an interactive canvas editor shared live between you and your agents: drag, resize, rotate, restyle,
@@ -53,7 +54,8 @@ cloud of its own: it talks only to the model you connect and the websites the ag
   FASTA/FASTQ statistics, fonts, SQLite tables, and a hex view for anything else. Text files switch between View and Source. All offline.
   <br><br><img src="docs/screenshots/file-viewers.png" alt="Built-in viewers and editors: an editable CSV table, a 3D model, rendered Markdown and a JSON tree" width="820"><br><br>
 - **The tools a coding agent needs:** Read, Write, Edit, Bash, Glob, Grep, WebSearch, WebFetch, a real Browser
-  (Playwright: open, click, type, screenshot, console, and a check that reads chart text from canvases), View (native vision),
+  (built in: it drives Chrome, or Edge or Chromium, and you watch it in the Browser tab: open, click, type, scroll, select,
+  upload, console, eval, screenshot, downloads, and a check that reads chart text from canvases), View (native vision),
   Computer (opt-in screen & desktop control with explicit Allow/Deny cards and Esc safety stop), Agent (subagents), TodoWrite,
   Notes, OrganizeChats, and Skills (including the bundled `charts` skill).
 - **Mid-turn steering, live activity, and restart resilience.** Send a follow-up while a turn is running to steer it at the next step;
@@ -76,7 +78,7 @@ cloud of its own: it talks only to the model you connect and the websites the ag
 ## Quick start
 
 You need **Python 3.11 or newer**. On Windows also **Git for Windows** (its bash runs the agent's commands). For the
-Browser tool, **Node.js 20 or newer**.
+Browser tool, **Google Chrome** (or Microsoft Edge or Chromium); only without any of them, **Node.js 20 or newer**.
 
 ```bash
 git clone https://github.com/TremayneKS/flock.git
@@ -87,7 +89,7 @@ python run.py --open
 
 `install.py` sets up web search and the Browser tool inside the app's own data folder, checks everything else, starts
 the app once to prove it works, and tells you what (if anything) is missing. Nothing is installed globally (the one
-exception: Playwright's Chromium, when the computer has neither Chrome nor Edge). Run it again any time; it skips what
+exception: Playwright's Chromium, when the computer has none of Chrome, Edge or Chromium). Run it again any time; it skips what
 is already done.
 
 Then in the app: pick a provider in the **Quick Connect** card (or **Settings > Connections > Add**), paste your API key

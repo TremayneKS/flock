@@ -338,7 +338,8 @@
   /* ---------------------------------------------------------------- tabs of the panel */
   function showPane(name) {
     document.querySelectorAll('#rightTabs [data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
-    for (const p of ['files', 'preview', 'notes']) $('pane-' + p).hidden = p !== name;
+    for (const p of ['files', 'preview', 'notes', 'browser']) $('pane-' + p).hidden = p !== name;
+    window.KCB?.shown(name === 'browser');
   }
   document.querySelectorAll('#rightTabs [data-tab]').forEach((b) => { b.onclick = () => showPane(b.dataset.tab); });
 

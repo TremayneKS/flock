@@ -13,7 +13,8 @@ for the user: steps that need the user (pasting an API key, signing in to Claude
 | Python 3.11+ | the app | `python --version` (or `python3 --version`) prints 3.11 or newer | Windows: `winget install Python.Python.3.12` · macOS: `brew install python@3.12` · Debian/Ubuntu: `sudo apt install python3 python3-venv` |
 | git | cloning, updates | `git --version` | Windows: `winget install Git.Git` · macOS: `xcode-select --install` · Linux: `sudo apt install git` |
 | bash | the agent's Bash tool | Windows: `"C:\Program Files\Git\bin\bash.exe" --version` · macOS/Linux: `bash --version` | Windows: comes with Git for Windows (above) |
-| Node.js 20+ | the Browser tool | `node --version` prints v20 or newer | Windows: `winget install OpenJS.NodeJS.LTS` · macOS: `brew install node` · Linux: nodejs.org or NodeSource (Ubuntu 24.04's own `nodejs` is 18, too old) |
+| Google Chrome (or Edge or Chromium) | the Browser tool and the Browser tab | Chrome opens | Windows: `winget install Google.Chrome` · macOS: `brew install --cask google-chrome` · Linux: google.com/chrome, or `sudo apt install chromium` |
+| Node.js 20+ (only without Chrome, Edge or Chromium) | the Browser tool's fallback (Playwright) | `node --version` prints v20 or newer | Windows: `winget install OpenJS.NodeJS.LTS` · macOS: `brew install node` · Linux: nodejs.org or NodeSource (Ubuntu 24.04's own `nodejs` is 18, too old) |
 | ripgrep (optional) | faster Grep | `rg --version` | Windows: `winget install BurntSushi.ripgrep.MSVC` · macOS: `brew install ripgrep` · Linux: `sudo apt install ripgrep` |
 
 On Windows, open a new terminal after installing anything so PATH is refreshed. Below, `python` means the Python 3.11+
@@ -48,10 +49,11 @@ It prints one line per part and ends with `Flock is ready` or `Flock is NOT read
 - `FAIL`: the app cannot run. Fix it and run again. Exit code is 1 in this case, 0 otherwise.
 
 What it does: makes a Python virtual environment in `~/.flock/tools/search-venv` with exactly the packages in
-`deps/search.lock` (pinned versions, each download checked against its sha256), installs `@playwright/mcp` from
-`deps/browser/package-lock.json` (`npm ci`, each package checked) into `~/.flock/tools/node_modules`,
-downloads Playwright's Chromium for the Browser tool only if neither Chrome nor Edge is installed (several hundred MB,
-in Playwright's own cache), then starts the app on a spare port and stops it again. About 250 MB in all otherwise.
+`deps/search.lock` (pinned versions, each download checked against its sha256), checks for Chrome (else Edge,
+else Chromium) for the built-in Browser, which needs nothing else installed, then starts the app on a spare port and
+stops it again. Only when none of those browsers is there (or `"browser_engine": "playwright"` is set) does it install
+`@playwright/mcp` from `deps/browser/package-lock.json` (`npm ci`, each package checked) into
+`~/.flock/tools/node_modules` and download Playwright's Chromium (several hundred MB, in Playwright's own cache).
 
 Options: `--check` (report only), `--with-studio` (the Studio poster, PDF and presentation canvas editor: PyMuPDF and
 python-pptx in `~/.flock/tools/studio-venv`, about 150 MB), `--with-dictation` (speech to text for the mic button, live as
@@ -105,7 +107,12 @@ Check: the `Meetings` line says `OK` and how many microphones it found. Then the
 `python install.py --check` reports every part (and exits 1 only if the app itself cannot run). Set `FLOCK_TOOLS` (or `KCH_TOOLS`) to
 put the tools folder somewhere else (for example a faster disk).
 
-Linux only: without Chrome or Edge the Browser tool uses Playwright's Chromium, which needs some system libraries. If
+The built-in Browser starts the browser it finds on its own empty profile in a temporary folder (not your own Chrome
+profile, so no cookies or saved passwords), headless, and deletes that profile when it closes (after 20 minutes unused,
+or Close in the Browser tab). Downloads go to `~/.flock/browser/downloads`. To pick the browser yourself set
+`"browser_channel"` (`chrome`, `msedge` or `chromium`) or `"browser_path"` (the program) in `~/.flock/config.json`.
+
+Linux only: without Chrome, Edge or Chromium the Browser tool uses Playwright's Chromium, which needs some system libraries. If
 the installer's Browser line is a WARN naming missing libraries, run the `sudo ... install-deps chromium` command it
 prints, once.
 
@@ -163,7 +170,8 @@ In the app, start a chat in a scratch folder and send:
 > Make a file hello.txt that says hi, then read it back.
 
 Check: the chat shows a Write and a Read step and the file exists in that folder. If WebSearch and Browser were set
-up, also try "Search the web for today's weather in London and open the first result".
+up, also try "Search the web for today's weather in London and open the first result" and watch the page open
+in the Browser tab.
 
 ## 7. Optional: a profile for this computer
 
@@ -200,7 +208,7 @@ on Windows, `~/Library/Caches/ms-playwright` on macOS, `~/.cache/ms-playwright` 
 |---|---|
 | `Flock needs Python 3.11 or newer` | run it with a newer Python (`python3.12 run.py`) |
 | "no bash found" when the agent runs a command (Windows) | install Git for Windows, or set `FLOCK_BASH` (or `KCH_BASH`) |
-| the Browser tool is missing from Settings > Tools | `python install.py` (needs Node.js 18+) |
+| the Browser tool is missing from Settings > Tools | install Google Chrome (or Edge or Chromium); without one, `python install.py` (needs Node.js 20+) |
 | WebSearch is missing | `python install.py`; see its WARN line |
 | a connection says "needs a key" | Settings > Connections > the connection > paste the key |
 | "port in use" | another copy is running, or set `FLOCK_PORT=8790` (or `KCH_PORT=8790`) |

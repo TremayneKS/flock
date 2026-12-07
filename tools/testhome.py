@@ -50,6 +50,12 @@ def _setup():
     os.environ.pop("NEST_HOME", None)
     os.environ.pop("RAVEN_HOME", None)
     os.environ.pop("KCH_DATA", None)
+    for k in ("FLOCK_PROFILE", "NEST_PROFILE", "RAVEN_PROFILE", "KCH_PROFILE"):
+        v = os.environ.get(k)
+        if v and not ok(Path(os.path.expanduser(v)).parent):
+            # the machine's own profile (its model server, the launcher's state folder, its tools) is not a test's: a
+            # test uses HOME/profile.json, so a marked test home can still carry one of its own
+            os.environ.pop(k)
     os.environ["KCH_TEST"] = "1"
     root = str(Path(__file__).resolve().parent.parent)
     if root not in sys.path:

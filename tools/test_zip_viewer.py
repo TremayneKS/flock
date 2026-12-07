@@ -20,6 +20,9 @@ import zipfile
 import zlib
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import testhome  # noqa: F401,E402  (first: a data folder of its own, never the live app's)
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
