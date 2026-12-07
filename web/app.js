@@ -272,12 +272,225 @@ document.addEventListener('click', (ev) => {
     window.KCF?.openFile(f.dataset.local);
   }
 });
+const COPY_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></svg>';
+const TICK_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>';
+/* Copy text: the clipboard API where the page may use it, else a hidden textarea (a page opened over the network from
+   another device is not a secure context, so it has no clipboard API). */
+function copyPlain(text) {
+  if (navigator.clipboard?.writeText && window.isSecureContext) return navigator.clipboard.writeText(text);
+  return new Promise((ok, bad) => {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none';
+    document.body.appendChild(ta); ta.select();
+    let done = false;
+    try { done = document.execCommand('copy'); } catch { /* none */ }
+    ta.remove();
+    (done ? ok : bad)();
+  });
+}
+KCH.copyPlain = copyPlain;
+
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-copy]');
   if (!b) return;
   const code = b.closest('.code')?.querySelector('code')?.textContent || '';
-  navigator.clipboard?.writeText(code).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1200); });
+  copyPlain(code).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1200); })
+    .catch(() => toast('Could not copy'));
 });
+
+/* ---------------------------------------------------------------- copying a message, and its right-click menu */
+/* A Copy button on each message (on the line under a reply, beside a user message's edit button, on a subagent
+   report), and a menu on right-click (or press-and-hold on a touch screen): Copy message, Copy code block, Edit and
+   resend. A reply copies as the markdown it was written in: its prose only, not its thinking, tools or numbers. */
+const MSG_TARGET_SEL = '#msgs > .msg.user, #msgs > .turn, #msgs > details.sub-report, #msgs > .msg.error, #msgs > .msg.notice';
+const MSG_INTERACTIVE_SEL = 'a, button, input, textarea, select, [data-copy], [data-msg-copy], .code .lab, .acts-head, .tool .row, .think > button, video, audio';
+const EDIT_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13H3v-3z"/></svg>';
+const SELECT_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3h8M8 3v10M4 13h8"/></svg>';
+const CODE_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5"/></svg>';
+
+function makeMsgCopyBtn(label = '') {
+  const b = el('button', label ? 'turn-copy' : 'iconbtn sm msg-copy-btn', COPY_ICON + (label ? `<span>${esc(label)}</span>` : ''));
+  b.type = 'button';
+  b.dataset.msgCopy = label ? '1' : '0';
+  b.title = 'Copy message';
+  b.setAttribute('aria-label', 'Copy message');
+  return b;
+}
+KCH.makeMsgCopyBtn = makeMsgCopyBtn;
+
+function cleanProseText(node) {
+  if (!node) return '';
+  const clone = node.cloneNode(true);
+  clone.querySelectorAll('.code .lab, [data-copy], [data-msg-copy], .msg-copy-btn, .turn-copy').forEach((n) => n.remove());
+  return String(clone.innerText || clone.textContent || '').replace(/​/g, '').trim();
+}
+
+function extractMessageText(node) {
+  if (!node) return '';
+  if (node.classList.contains('user')) return String(node._rawText ?? '').trim();
+  if (node.classList.contains('sub-report')) return String(node._rawText ?? cleanProseText(node.querySelector('.sub-rep-body'))).trim();
+  if (node.classList.contains('turn')) {
+    const proses = [...node.querySelectorAll(':scope > .prose')];
+    const parts = proses.map((p) => String(p._rawText ?? cleanProseText(p)).trim()).filter(Boolean);
+    return parts.join('\n\n');
+  }
+  return String(node._rawText ?? node.textContent ?? '').trim();
+}
+KCH.extractMessageText = extractMessageText;
+
+function findMsgTarget(node) {
+  return node && typeof node.closest === 'function' ? node.closest(MSG_TARGET_SEL) : null;
+}
+
+function copyMessageNode(msgEl, btnEl = null) {
+  const text = extractMessageText(msgEl);
+  if (!text) { toast('Nothing to copy', 1400); return Promise.resolve(false); }
+  return copyPlain(text).then(() => {
+    if (btnEl) {
+      const hasLabel = btnEl.dataset.msgCopy === '1';
+      btnEl.classList.add('ok');
+      btnEl.innerHTML = TICK_ICON + (hasLabel ? '<span>Copied</span>' : '');
+      clearTimeout(btnEl._t);
+      btnEl._t = setTimeout(() => {
+        btnEl.classList.remove('ok');
+        btnEl.innerHTML = COPY_ICON + (hasLabel ? '<span>Copy</span>' : '');
+      }, 1500);
+    }
+    toast('Copied message', 1600);
+    return true;
+  }).catch(() => { toast('Could not copy'); return false; });
+}
+KCH.copyMessage = copyMessageNode;
+
+let _msgMenuEl = null;
+let _msgMenuHost = null;
+let _msgMenuAnchor = null;      // where the message and the menu were when it opened: the menu moves with its message
+let _selectTextModeUntil = 0;
+
+function closeMsgMenu() {
+  if (_msgMenuEl) { _msgMenuEl.remove(); _msgMenuEl = null; }
+  if (_msgMenuHost) { _msgMenuHost.classList.remove('msg-lp-hit'); _msgMenuHost = null; }
+  _msgMenuAnchor = null;
+}
+
+// The chat scrolled under an open menu (a reply streaming in, a wheel still easing, a click that first scrolled the
+// message into view): keep the menu on its message, and close it once the message has left the chat or the menu the screen.
+function followMsgMenu() {
+  if (!_msgMenuEl || !_msgMenuHost?.isConnected || !_msgMenuAnchor) { closeMsgMenu(); return; }
+  const hr = _msgMenuHost.getBoundingClientRect();
+  const top = _msgMenuAnchor.menuTop + (hr.top - _msgMenuAnchor.hostTop);
+  const area = ($('conv') || document.documentElement).getBoundingClientRect();
+  if (hr.bottom <= area.top || hr.top >= area.bottom || top < 4 || top + _msgMenuEl.offsetHeight > window.innerHeight - 4) { closeMsgMenu(); return; }
+  _msgMenuEl.style.top = top + 'px';
+}
+
+function openMessageMenu(msgEl, opts = {}) {
+  const target = findMsgTarget(msgEl) || msgEl;
+  if (!target) return false;
+  const text = extractMessageText(target);
+  const codeText = opts.codeEl?.querySelector('code')?.textContent || '';
+  const canEdit = target.classList.contains('user') && !S.meta?.neon && !!target._msgObj;
+  if (!text && !codeText && !canEdit) return false;
+
+  closeMsgMenu();
+  _msgMenuHost = target;
+  target.classList.add('msg-lp-hit');
+  const menu = el('div', 'msg-menu');
+  menu.setAttribute('role', 'menu');
+  const addItem = (act, svg, label, fn) => {
+    const b = el('button', 'msg-menu-item', `${svg}<span>${esc(label)}</span>`);
+    b.type = 'button';
+    b.setAttribute('role', 'menuitem');
+    b.dataset.msgAct = act;
+    b.onclick = () => { closeMsgMenu(); fn(); };
+    menu.appendChild(b);
+  };
+  if (text) addItem('copy', COPY_ICON, 'Copy message', () => copyMessageNode(target, target.querySelector('[data-msg-copy]')));
+  if (codeText && codeText.trim() !== text.trim()) {
+    addItem('copy-code', CODE_SVG, 'Copy code block', () => copyPlain(codeText).then(() => toast('Copied code', 1600)).catch(() => toast('Could not copy')));
+  }
+  if (canEdit) addItem('edit', EDIT_SVG, 'Edit and resend', () => editFrom(target._msgObj));
+  if (opts.viaTouch) {          // press-and-hold opens this menu, so it cannot also start a text selection: offer one
+    addItem('select', SELECT_SVG, 'Select part of the text', () => { _selectTextModeUntil = Date.now() + 10000; toast('Press and hold the text to select it (10 s)', 2400); });
+  }
+  document.body.appendChild(menu);
+  _msgMenuEl = menu;
+  const r = menu.getBoundingClientRect();
+  menu.style.left = Math.min(Math.max(8, opts.x ?? 16), Math.max(8, window.innerWidth - r.width - 8)) + 'px';
+  menu.style.top = Math.min(Math.max(8, opts.y ?? 16), Math.max(8, window.innerHeight - r.height - 8)) + 'px';
+  _msgMenuAnchor = { hostTop: target.getBoundingClientRect().top, menuTop: parseFloat(menu.style.top) };
+  return true;
+}
+KCH.openMessageMenu = openMessageMenu;
+
+document.addEventListener('click', (ev) => {
+  if (_msgMenuEl && !_msgMenuEl.contains(ev.target)) closeMsgMenu();
+  const b = ev.target.closest('[data-msg-copy]');
+  if (!b) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  const target = findMsgTarget(b);
+  if (target) copyMessageNode(target, b);
+});
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && _msgMenuEl) closeMsgMenu(); });
+window.addEventListener('scroll', (ev) => {     // only a scroll that moves the message (not the chat list, a file tree)
+  if (!_msgMenuEl) return;
+  const t = ev.target;
+  if (t === document || t === document.documentElement || !_msgMenuHost || t?.contains?.(_msgMenuHost)) followMsgMenu();
+}, true);
+window.addEventListener('resize', () => { if (_msgMenuEl) closeMsgMenu(); });
+
+(() => {
+  const msgs = $('msgs');
+  if (!msgs) return;
+  let lpTimer = 0, sx = 0, sy = 0, lpFired = false, suppressCtxUntil = 0, lpTarget = null, lpCode = null;
+  const cancelLp = () => { if (lpTimer) { clearTimeout(lpTimer); lpTimer = 0; } };
+  const unselect = () => { try { window.getSelection?.()?.removeAllRanges?.(); } catch { /* none */ } };
+
+  msgs.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) { cancelLp(); return; }
+    if (Date.now() < _selectTextModeUntil) return;
+    if (e.target.closest(MSG_INTERACTIVE_SEL)) return;
+    const target = findMsgTarget(e.target);
+    if (!target || !extractMessageText(target)) return;
+    sx = e.touches[0].clientX;
+    sy = e.touches[0].clientY;
+    lpFired = false;
+    lpTarget = target;
+    lpCode = e.target.closest('.code');
+    cancelLp();
+    lpTimer = setTimeout(() => {
+      lpTimer = 0;
+      if (!lpTarget || !lpTarget.isConnected) return;
+      lpFired = true;
+      suppressCtxUntil = Date.now() + 800;
+      try { navigator.vibrate?.(15); } catch { /* none */ }
+      unselect();
+      openMessageMenu(lpTarget, { viaTouch: true, codeEl: lpCode, x: sx, y: sy });
+    }, 420);
+  }, { passive: true });
+  msgs.addEventListener('touchmove', (e) => {           // a finger that moves is scrolling: no menu
+    if (!lpTimer || !e.touches.length) return;
+    if (Math.hypot(e.touches[0].clientX - sx, e.touches[0].clientY - sy) > 10) cancelLp();
+  }, { passive: true });
+  msgs.addEventListener('touchend', (e) => {
+    cancelLp();
+    if (lpFired) { lpFired = false; if (e.cancelable) e.preventDefault(); }
+  }, { passive: false });
+  msgs.addEventListener('touchcancel', () => { cancelLp(); lpFired = false; }, { passive: true });
+
+  msgs.addEventListener('contextmenu', (e) => {
+    if (Date.now() < suppressCtxUntil) { e.preventDefault(); unselect(); return; }
+    if (Date.now() < _selectTextModeUntil) return;
+    if (e.target.closest(MSG_INTERACTIVE_SEL)) return;
+    const target = findMsgTarget(e.target);
+    if (!target || !extractMessageText(target)) return;
+    if (String(window.getSelection?.()?.toString() || '').trim()) return;     // a selection: the browser's own menu copies it
+    e.preventDefault();
+    cancelLp();
+    openMessageMenu(target, { codeEl: e.target.closest('.code'), x: e.clientX, y: e.clientY });
+  });
+})();
 
 /* ---------------------------------------------------------------- icons for tools */
 const IC = {
@@ -307,12 +520,91 @@ function rel(p) {
   const a = String(p).replace(/\\/g, '/'), b = S.project.replace(/\\/g, '/').replace(/\/$/, '') + '/';
   return a.toLowerCase().startsWith(b.toLowerCase()) ? a.slice(b.length) : a;
 }
+/* Write / Edit / Read / shell calls come with different argument names from different engines (file_path, path,
+   TargetFile; content, CodeContent; old_string, TargetContent, ...): read them all the same way. */
+function argPath(a) {
+  return a.file_path || a.path || a.Path || a.target_file || a.TargetFile || '';
+}
+function argContent(a) {
+  for (const k of ['content', 'Content', 'text', 'CodeContent']) if (a[k] !== undefined && a[k] !== null) return String(a[k]);
+  return null;
+}
+function argCmd(a) {
+  return a.command || a.CommandLine || a.cmd || '';
+}
+const toolIs = (names) => (name) => names.includes(String(name || '').toLowerCase());
+const isWriteTool = toolIs(['write', 'write_file', 'write_to_file']);
+const isEditTool = toolIs(['edit', 'edit_file', 'multiedit', 'replace_file_content', 'multi_replace_file_content']);
+const isReadTool = toolIs(['read', 'read_file', 'view_file']);
+const isCmdTool = toolIs(['bash', 'powershell', 'run_command', 'shell']);
+/* An Edit call's change as a diff (-old / +new lines, one @@ header per edit when there are several), so the box shows
+   what changed before the result is in, and for engines whose result carries no diff. */
+function synthEditDiff(a) {
+  if (!a || typeof a !== 'object') return '';
+  const chunks = [];
+  const list = [a.Edits, a.edits, a.ReplacementChunks].find((l) => Array.isArray(l));
+  if (list && list.length) {
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const oldS = item.Target ?? item.old_string ?? item.TargetContent ?? '';
+      const newS = item.Replacement ?? item.new_string ?? item.ReplacementContent ?? '';
+      if (oldS !== '' || newS !== '') chunks.push([String(oldS), String(newS)]);
+    }
+  } else {
+    const oldS = a.Target ?? a.old_string ?? a.TargetContent;
+    const newS = a.Replacement ?? a.new_string ?? a.ReplacementContent;
+    if (oldS !== undefined || newS !== undefined) chunks.push([String(oldS ?? ''), String(newS ?? '')]);
+  }
+  if (!chunks.length) return '';
+  const out = [];
+  chunks.forEach(([oldS, newS], idx) => {
+    if (chunks.length > 1) out.push(`@@ edit ${idx + 1} @@`);
+    if (oldS) for (const ln of oldS.replace(/\r\n/g, '\n').split('\n')) out.push('-' + ln);
+    if (newS) for (const ln of newS.replace(/\r\n/g, '\n').split('\n')) out.push('+' + ln);
+  });
+  return out.join('\n');
+}
+function diffLineCounts(diffText) {
+  const lines = String(diffText || '').split('\n');
+  const plus = lines.filter((l) => l.startsWith('+') && !l.startsWith('+++')).length;
+  const minus = lines.filter((l) => l.startsWith('-') && !l.startsWith('---')).length;
+  return { plus, minus };
+}
+const plusMinus = ({ plus, minus }) => `<span class="plus">+${plus}</span><span class="minus">−${minus}</span>`;
+/* The +added −removed (or exit code) figures on a tool's row: from the result when it is in, else from the call itself
+   (an Edit's old/new text, a Write's line count). */
+function toolMetaStats(call, res) {
+  if (res?.ui?.diff) return plusMinus(diffLineCounts(res.ui.diff));
+  if (res?.ui?.exit !== undefined && res.ui.exit !== 0 && res.ui.exit !== null) return `<span class="minus">exit ${res.ui.exit}</span>`;
+  if (!call) return '';
+  const a = parseArgs(call.arguments);
+  if (isEditTool(call.name)) {
+    const syn = synthEditDiff(a);
+    if (syn) return plusMinus(diffLineCounts(syn));
+  } else if (isWriteTool(call.name)) {
+    const c = argContent(a);
+    if (c) return `<span class="plus">+${c.replace(/\r\n/g, '\n').split('\n').length}</span>`;
+  }
+  return '';
+}
+function toolIconName(name) {
+  if (isAgent(name)) return 'Agent';
+  if (isComputer(name)) return 'Computer';
+  if (isWriteTool(name)) return 'Write';
+  if (isEditTool(name)) return 'Edit';
+  if (isReadTool(name)) return 'Read';
+  if (isCmdTool(name)) return 'Bash';
+  return String(name || '').startsWith('mcp__') ? 'mcp' : name;
+}
 function toolLabel(name, raw) {
   const a = parseArgs(raw);
+  if (isReadTool(name)) {
+    const off = a.offset ?? a.StartLine;
+    return rel(argPath(a)) + (off ? `:${off}` : '');
+  }
+  if (isWriteTool(name) || isEditTool(name)) return rel(argPath(a));
+  if (isCmdTool(name)) return (a.background || a.run_in_background ? '& ' : '$ ') + argCmd(a);
   switch (name) {
-    case 'Read': return rel(a.file_path || a.path) + (a.offset ? `:${a.offset}` : '');
-    case 'Write': case 'Edit': return rel(a.file_path || a.path);
-    case 'Bash': case 'PowerShell': return (a.background || a.run_in_background ? '& ' : '$ ') + (a.command || '');
     case 'Glob': return a.pattern || '';
     case 'Grep': return `${a.pattern || ''}${a.glob ? '  ' + a.glob : ''}`;
     case 'WebSearch': return a.query || (a.queries || []).join(' | ');
@@ -555,6 +847,10 @@ function paintTurnSum(turn) {
       if (steps.length > 1) d.insertAdjacentHTML('afterbegin', `<span>${steps.length} steps</span><span>·</span>`);
     }
   }
+  if (extractMessageText(turn)) {           // a reply with words in it: a Copy button at the end of its line
+    if (!d) d = el('div', 'stats turnsum');
+    d.appendChild(makeMsgCopyBtn('Copy'));
+  }
   // One Fork button, in the chat's header.
   if (!d) return;
   turn.appendChild(d);
@@ -565,8 +861,8 @@ function toolRow(call) {
   d.dataset.id = call.id;
   const agent = isAgent(call.name);
   const nm = agent ? 'Agent' : isComputer(call.name) ? 'Computer' : call.name.startsWith('mcp__') ? call.name.split('__').slice(1).join(' ') : call.name;
-  d.innerHTML = `<button class="row"><span class="ico">${icon(agent ? 'Agent' : isComputer(call.name) ? 'Computer' : call.name.startsWith('mcp__') ? 'mcp' : call.name)}</span><span class="name">${esc(nm)}</span>` +
-    `<span class="arg">${esc(toolLabel(call.name, call.arguments))}</span><span class="meta"></span><span class="st"></span></button><div class="detail"></div>`;
+  d.innerHTML = `<button class="row"><span class="ico">${icon(toolIconName(call.name))}</span><span class="name">${esc(nm)}</span>` +
+    `<span class="arg">${esc(toolLabel(call.name, call.arguments))}</span><span class="meta">${toolMetaStats(call, null)}</span><span class="st"></span></button><div class="detail"></div>`;
   d.querySelector('.row').onclick = () => { d.classList.toggle('open'); if (d.classList.contains('open')) fillDetail(d); };
   d._call = call;
   return d;
@@ -579,20 +875,85 @@ function diffHtml(text) {
   }).join('');
 }
 
+/* A labelled text or diff block in a tool's detail; a long one shows its first lines and a "Show all N lines" button. */
+function appendExpandableBlock(det, label, text, isDiff) {
+  const clean = String(text || '').replace(/\r\n/g, '\n');
+  const lines = clean.split('\n');
+  const MAX_LINES = isDiff ? 48 : 32;
+  const MAX_CHARS = isDiff ? 4500 : 2800;
+  const truncated = lines.length > MAX_LINES || clean.length > MAX_CHARS;
+  const preview = truncated ? lines.slice(0, MAX_LINES).join('\n').slice(0, MAX_CHARS) : clean;
+  const paint = (s) => { if (isDiff) box.innerHTML = diffHtml(s); else box.textContent = s; };
+
+  det.appendChild(el('div', 'lbl', esc(label)));
+  const box = isDiff ? el('div', 'diff') : el('pre');
+  paint(preview);
+  det.appendChild(box);
+  if (!truncated) return;
+  const btn = el('button', 'link detail-more', `Show all ${lines.length} lines`);
+  btn.type = 'button';
+  let expanded = false;
+  btn.onclick = (ev) => {
+    ev.stopPropagation();
+    expanded = !expanded;
+    paint(expanded ? clean.slice(0, 60000) : preview);
+    btn.textContent = expanded ? 'Show less' : `Show all ${lines.length} lines`;
+  };
+  det.appendChild(btn);
+}
+
+function appendPre(det, label, text) {
+  det.appendChild(el('div', 'lbl', esc(label)));
+  const pre = el('pre');
+  pre.textContent = text;
+  det.appendChild(pre);
+}
+
 function fillDetail(d) {
   const det = d.querySelector('.detail');
   const call = d._call, res = d._res;
   const a = parseArgs(call.arguments);
-  let html = '';
-  if (call.name === 'Bash' || call.name === 'PowerShell') html += `<div class="lbl">Command</div><pre>${esc(a.command || '')}</pre>`;
-  else if (call.name === 'Write') html += res?.ui?.diff ? '' : `<div class="lbl">Content</div><pre>${esc((a.content || '').slice(0, 20000))}</pre>`;
-  else if (call.name !== 'Edit') html += `<div class="lbl">Input</div><pre>${esc((call.raw ?? JSON.stringify(a, null, 1)).slice(0, 8000))}</pre>`;
-  if (res?.ui?.diff) html += `<div class="lbl">Change</div><div class="diff">${diffHtml(res.ui.diff)}</div>`;
-  if (res?.ui?.image) html += `<div class="lbl">Screenshot</div><img alt="screenshot" src="/api/files/raw?path=${encodeURIComponent(res.ui.image)}">`;
-  if (res) html += `<div class="lbl">Result</div><pre>${esc((res.content || '').slice(0, 30000))}</pre>`;
-  else html += '<div class="lbl">Running…</div>';
-  det.innerHTML = html;
-  det.querySelector('img')?.addEventListener('click', (e) => zoom(e.target.src));
+  const input = () => String(call.raw ?? JSON.stringify(a, null, 1)).slice(0, 8000);
+  det.textContent = '';
+
+  const p = argPath(a);
+  if (isCmdTool(call.name)) {
+    appendPre(det, 'Command', argCmd(a));
+  } else if (isWriteTool(call.name)) {
+    if (p) det.appendChild(el('div', 'detail-path', esc(p)));
+    const content = argContent(a);
+    if (res?.ui?.diff) appendExpandableBlock(det, 'Change', res.ui.diff, true);
+    else if (content) {
+      const n = content.replace(/\r\n/g, '\n').split('\n').length;
+      appendExpandableBlock(det, `Written (${n} ${n === 1 ? 'line' : 'lines'})`, content, false);
+    } else appendPre(det, 'Written', '(empty file)');
+  } else if (isEditTool(call.name)) {
+    if (p) det.appendChild(el('div', 'detail-path', esc(p)));
+    const diffText = res?.ui?.diff || synthEditDiff(a);
+    if (diffText) appendExpandableBlock(det, 'Change', diffText, true);
+    else appendPre(det, 'Input', input());
+  } else {
+    appendPre(det, 'Input', input());
+    if (res?.ui?.diff) appendExpandableBlock(det, 'Change', res.ui.diff, true);
+  }
+
+  if (res?.ui?.image) {
+    det.appendChild(el('div', 'lbl', 'Screenshot'));
+    const img = el('img');
+    img.alt = 'screenshot';
+    img.src = `/api/files/raw?path=${encodeURIComponent(res.ui.image)}`;
+    img.addEventListener('click', (e) => zoom(e.target.src));
+    det.appendChild(img);
+  }
+
+  if (res) {
+    const rc = String(res.content || '');
+    // a Write or Edit that worked says nothing worth a box ("" or "{}")
+    const quietOk = (isWriteTool(call.name) || isEditTool(call.name)) && res.ok !== false && ['', '{}'].includes(rc.trim());
+    if (!quietOk) appendPre(det, 'Result', rc.slice(0, 30000));
+  } else {
+    det.appendChild(el('div', 'lbl', 'Running…'));
+  }
   if (call.subagents?.length) det.appendChild(subagentRuns(call.subagents));
 }
 
@@ -1036,15 +1397,7 @@ function finishTool(m, scope) {
   st.className = 'st ' + (m.ok === false ? 'bad' : 'ok');
   if (m.ok === false) d.classList.add('failed');
   const meta = d.querySelector('.meta');
-  let extra = '';
-  if (m.ui?.diff) {
-    const lines = m.ui.diff.split('\n');
-    const plus = lines.filter((l) => l.startsWith('+') && !l.startsWith('+++')).length;
-    const minus = lines.filter((l) => l.startsWith('-') && !l.startsWith('---')).length;
-    extra = `<span class="plus">+${plus}</span><span class="minus">−${minus}</span>`;
-  } else if (m.ui?.exit !== undefined && m.ui.exit !== 0 && m.ui.exit !== null) {
-    extra = `<span class="minus">exit ${m.ui.exit}</span>`;
-  }
+  const extra = toolMetaStats(d._call, m);
   meta.innerHTML = extra + (m.secs != null ? `<span>${m.secs}s</span>` : '');
   if (d.classList.contains('open')) fillDetail(d);
   const g = d.closest('.acts');
@@ -1194,7 +1547,7 @@ async function loadSubSteps(b) {       // a finished subagent's steps, from its 
 function importedNodes(m) {
   const out = [];
   (m.parts || []).forEach((p, i) => {
-    if (p.kind === 'text') { const d = el('div', 'prose'); d.innerHTML = md(p.text); window.KCVis?.mountVisuals?.(d); out.push(d); }
+    if (p.kind === 'text') { const d = el('div', 'prose'); d._rawText = p.text || ''; d.innerHTML = md(p.text); window.KCVis?.mountVisuals?.(d); out.push(d); }
     else if (p.kind === 'thinking') out.push(thinkBlock(p.text, false));
     else if (p.kind === 'tool') {
       const json = /^\s*[{[]/.test(p.input || '');
@@ -1240,6 +1593,7 @@ function assistantNodes(m) {
   if (m.reasoning_content) out.push(thinkBlock(m.reasoning_content, false));
   if (m.content) {
     const p = el('div', 'prose');
+    p._rawText = m.content;
     p.innerHTML = md(m.content);
     window.KCVis?.mountVisuals?.(p);
     out.push(p);
@@ -1268,11 +1622,13 @@ function renderMessage(m) {
   if (subRep) {
     // A subagent's report to this chat's model is not something the user wrote: render as a compact expandable line.
     const det = el('details', 'sub-report late');
+    det._rawText = subRep.body;
     const preview = subRep.body.replace(/\s+/g, ' ').trim().slice(0, 110);
     det.innerHTML = `<summary><span class="sub-rep-top"><span class="sub-rep-tag">Subagent report</span>` +
-      `<span class="sub-rep-who">${esc(subRep.who)}${subRep.topic ? ' · ' + esc(subRep.topic) : ''}</span></span>` +
+      `<span class="sub-rep-who">${esc(subRep.who)}${subRep.topic ? ' · ' + esc(subRep.topic) : ''}</span><span class="spacer"></span></span>` +
       `<span class="sub-rep-prev">${esc(preview)}</span></summary>` +
       `<div class="sub-rep-body prose">${md(subRep.body)}</div>`;
+    if (subRep.body.trim()) det.querySelector('.sub-rep-top')?.appendChild(makeMsgCopyBtn());
     det.dataset.id = m.id || '';
     window.KCVis?.mountVisuals?.(det);
     box.appendChild(det);
@@ -1299,6 +1655,8 @@ function renderMessage(m) {
       return;
     }
     const d = el('div', 'msg user');
+    d._rawText = m.content || '';
+    d._msgObj = m;
     if (m.id) d.dataset.mid = m.id;
     if (m.sent_when || m.sent_from) {
       const metaTxt = [m.sent_when || '', m.sent_from ? `from ${m.sent_from}` : ''].filter(Boolean).join(' · ');
@@ -1325,6 +1683,7 @@ function renderMessage(m) {
       d.appendChild(f);
     }
     const acts = el('div', 'msg-acts');
+    if ((m.content || '').trim()) acts.appendChild(makeMsgCopyBtn());
     {
       const ed = el('button', 'iconbtn sm edit', '<svg viewBox="0 0 16 16"><path d="M10.5 2.5l3 3L6 13H3v-3z"/></svg>');
       ed.type = 'button';
@@ -1349,6 +1708,7 @@ function renderMessage(m) {
     box.appendChild(s);
   } else if (m.role === 'sub_report') {
     const det = el('details', 'sub-report');
+    det._rawText = m.content || '';
     const who = m.sub_name || m.model || 'Subagent';
     const preview = String(m.content || '').replace(/\s+/g, ' ').trim().slice(0, 140);
     det.innerHTML = `<summary><span class="sub-rep-top"><span class="sub-rep-tag">Subagent</span>` +
@@ -1356,6 +1716,7 @@ function renderMessage(m) {
       (m.sub_id ? `<button class="link sub-rep-open" type="button">Open chat</button>` : '') +
       `</span><span class="sub-rep-prev">${esc(preview)}</span></summary>` +
       `<div class="sub-rep-body prose">${md(m.content || '')}</div>`;
+    if ((m.content || '').trim()) det.querySelector('.sub-rep-top')?.appendChild(makeMsgCopyBtn());
     const ob = det.querySelector('.sub-rep-open');
     if (ob && m.sub_id) {
       ob.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openChat(m.sub_id); };
@@ -1367,10 +1728,12 @@ function renderMessage(m) {
     if (node) box.appendChild(node);
   } else if (m.role === 'error') {
     const d = el('div', 'msg error');
+    d._rawText = m.content || '';
     d.textContent = m.content;
     box.appendChild(d);
   } else if (m.role === 'notice') {
     const d = el('div', 'msg notice');
+    d._rawText = m.content || '';
     d.appendChild(document.createTextNode(m.content || ''));
     if (m.undo_section) {
       const u = el('button', 'link notice-undo', 'Undo');
@@ -1736,6 +2099,7 @@ function paintLive(L) {
     }
     if (L.text) {
       if (!L.prose) { L.prose = el('div', 'prose'); flowNode(L.turn, L.prose); }
+      L.prose._rawText = L.text;
       const html = md(L.text, { streaming: true });
       if (window.KCVis?.patchLive) window.KCVis.patchLive(L.prose, html);
       else L.prose.innerHTML = html;

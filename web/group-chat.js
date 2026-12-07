@@ -371,6 +371,7 @@
       const cleanTxt = stripHiddenTags(L.text);
       if (cleanTxt && KCH.flowNode) {
         if (!L.prose) { L.prose = el('div', 'prose'); KCH.flowNode(lt.el, L.prose); }
+        L.prose._rawText = cleanTxt;
         const html = KCH.md ? KCH.md(cleanTxt, { streaming: true }) : esc(cleanTxt);
         if (window.KCVis?.patchLive) window.KCVis.patchLive(L.prose, html);
         else L.prose.innerHTML = html;
@@ -434,6 +435,7 @@
         const cleanBody = stripHiddenTags(msg.content || '');
         if (cleanBody && KCH.flowNode) {
           const p = el('div', 'prose');
+          p._rawText = cleanBody;
           p.innerHTML = KCH.md ? KCH.md(cleanBody) : esc(cleanBody);
           window.KCVis?.mountVisuals?.(p);
           KCH.flowNode(lt.el, p);
@@ -508,6 +510,7 @@
     }
 
     const prose = el('div', 'prose');
+    prose._rawText = m.content || '';
     prose.innerHTML = window.KCH.md ? KCH.md(m.content || '') : esc(m.content || '');
     turn.appendChild(prose);
 
@@ -519,6 +522,11 @@
     const tb = turn.querySelector('.grp-trace-btn');
     if (tb && m.member_chat_id) {
       tb.onclick = () => KCH.openChat?.(m.member_chat_id);
+    }
+    if ((m.content || '').trim() && KCH.makeMsgCopyBtn) {         // a Copy button under the post, as under a reply
+      const foot = el('div', 'stats turnsum');
+      foot.appendChild(KCH.makeMsgCopyBtn('Copy'));
+      turn.appendChild(foot);
     }
     window.KCVis?.mountVisuals?.(turn);
     return turn;
@@ -782,6 +790,7 @@
         const cleanTxt = stripHiddenTags(snap.text || '');
         if (cleanTxt && KCH.flowNode) {
           const p = el('div', 'prose');
+          p._rawText = cleanTxt;
           p.innerHTML = KCH.md ? KCH.md(cleanTxt) : esc(cleanTxt);
           window.KCVis?.mountVisuals?.(p);
           KCH.flowNode(lt.el, p);
