@@ -8,17 +8,17 @@
   const ic = (d, extra = '') => `<svg viewBox="0 0 16 16" aria-hidden="true">${extra}<path d="${d}"/></svg>`;
   const IC = {
     undo: ic('M6 3.5L2.5 7 6 10.5M3 7h6.5a3.5 3.5 0 0 1 0 7H7'), redo: ic('M10 3.5L13.5 7 10 10.5M13 7H6.5a3.5 3.5 0 0 0 0 7H9'),
-    select: ic('M3.5 2.5l9 5-4 1.2-1.4 4z'), text: ic('M3.5 4V3h9v1M8 3v10M6.2 13h3.6'), rect: ic('M2.5 4h11v8h-11z'), ellipse: ic('M8 3.2c3.3 0 5.6 2 5.6 4.8s-2.3 4.8-5.6 4.8S2.4 10.8 2.4 8 4.7 3.2 8 3.2z'),
+    select: ic('M3.5 2.5l9 5-4 1.2-1.4 4z'), hand: ic('M5.5 8.5V4a.9.9 0 0 1 1.8 0v3.2M7.3 7.2V3a.9.9 0 0 1 1.8 0v4.2M9.1 7.2V3.8a.9.9 0 0 1 1.8 0v3.7M10.9 7.5V5.2a.9.9 0 0 1 1.8 0v4.6a4.1 4.1 0 0 1-4.1 4.1H7.7a3.6 3.6 0 0 1-3.1-1.8L3.1 9.5a.95.95 0 0 1 1.5-1.1l.9 1.1'), text: ic('M3.5 4V3h9v1M8 3v10M6.2 13h3.6'), rect: ic('M2.5 4h11v8h-11z'), ellipse: ic('M8 3.2c3.3 0 5.6 2 5.6 4.8s-2.3 4.8-5.6 4.8S2.4 10.8 2.4 8 4.7 3.2 8 3.2z'),
     line: ic('M3 13L13 3'), arrow: ic('M3 13L12.5 3.5M7 3.5h5.5V9'), shapes: ic('M8 2l2.2 4H5.8zM2.5 9h5v4.5h-5zM12 9.2a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4z'),
     image: ic('M2.5 3.5h11v9h-11zM2.5 10.5l3.2-3 2.6 2.4 2-1.8 3.2 3', '<circle cx="10.6" cy="6.2" r="1"/>'), table: ic('M2.5 3.5h11v9h-11zM2.5 6.5h11M2.5 9.5h11M6.2 3.5v9M9.8 3.5v9'),
     fit: ic('M3 6V3h3M10 3h3v3M13 10v3h-3M6 13H3v-3'), play: ic('M5 3.5l7.5 4.5L5 12.5z'), present: ic('M2 3h12v8H2zM8 11v2.5M5.5 13.5h5'), more: ic('M3.5 8h.01M8 8h.01M12.5 8h.01'),
     anim: ic('M2.5 12.5c2-6 4-9 5.5-9s1.5 3 3 3 1.6-1.5 2.5-3M11 12.5h2.5M12.2 11.2v2.6'), exportI: ic('M8 2.5v7.5M4.8 6L8 2.5 11.2 6M3 11v2.5h10V11'),
-    expand: ic('M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5L9 7M2.5 13.5L7 9'), front: ic('M2.5 9.5h6v4h-6zM7 3h6.5v6.5H9.5'), back: ic('M7.5 6.5h6v7h-6zM2.5 2.5h7v3M2.5 2.5v7h4'),
+    expand: ic('M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5L9 7M2.5 13.5L7 9'), shrink: ic('M13.5 6.5h-4v-4M2.5 9.5h4v4M9.5 6.5L14 2M6.5 9.5L2 14'), front: ic('M2.5 9.5h6v4h-6zM7 3h6.5v6.5H9.5'), back: ic('M7.5 6.5h6v7h-6zM2.5 2.5h7v3M2.5 2.5v7h4'),
     lock: ic('M4 7.5h8v6H4zM5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5'), dup: ic('M5.5 5.5h8v8h-8zM2.5 10.5v-8h8'), del: ic('M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 9h5.8l.6-9'),
     group: ic('M2.5 2.5h5v5h-5zM8.5 8.5h5v5h-5zM7.5 5h3.5v3.5'), al: ic('M2.5 2.5v11M5 4.5h7v2.5H5zM5 9h4.5v2.5H5z'), ac: ic('M8 2.5v11M3.5 4.5h9v2.5h-9zM5 9h6v2.5H5z'), ar: ic('M13.5 2.5v11M4 4.5h7v2.5H4zM6.5 9H11v2.5H6.5z'),
     at: ic('M2.5 2.5h11M4.5 5v7h2.5V5zM9 5v4.5h2.5V5z'), am: ic('M2.5 8h11M4.5 3.5v9h2.5v-9zM9 5v6h2.5V5z'), ab: ic('M2.5 13.5h11M4.5 4v7h2.5V4zM9 6.5V11h2.5V6.5z'),
     dh: ic('M2.5 2.5v11M13.5 2.5v11M6.5 5h3v6h-3z'), dv: ic('M2.5 2.5h11M2.5 13.5h11M5 6.5h6v3H5z'), spark: ic('M8 1.5l1.5 4.2 4.2 1.5-4.2 1.5L8 12.9 6.5 8.7 2.3 7.2l4.2-1.5zM12.5 11l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z'),
-    bullets: ic('M6 4.5h7.5M6 8h7.5M6 11.5h7.5M3 4.5h.01M3 8h.01M3 11.5h.01'), pages: ic('M4 2.5h6l2.5 2.5v8.5H4zM10 2.5V5h2.5'), up: ic('M4 10l4-4 4 4'), down: ic('M4 6l4 4 4-4'), x: ic('M4 4l8 8M12 4l-8 8'),
+    bullets: ic('M6 4.5h7.5M6 8h7.5M6 11.5h7.5M3 4.5h.01M3 8h.01M3 11.5h.01'), pages: ic('M4 2.5h6l2.5 2.5v8.5H4zM10 2.5V5h2.5'), prev: ic('M10 3.5L5.5 8 10 12.5'), next: ic('M6 3.5L10.5 8 6 12.5'), up: ic('M4 10l4-4 4 4'), down: ic('M4 6l4 4 4-4'), x: ic('M4 4l8 8M12 4l-8 8'),
   };
   const btn = (html, title, fn, cls = '') => { const b = h('button', 'st-b ' + cls, html); b.type = 'button'; if (title) b.title = title; if (fn) b.onclick = (ev) => { ev.stopPropagation(); fn(ev); }; return b; };
   const sep = () => h('span', 'st-sep');
@@ -69,8 +69,10 @@
     I.bRedo = btn(IC.redo, 'Redo (Ctrl+Shift+Z)', () => I.undo(true));
     bar.append(I.bUndo, I.bRedo, sep());
     I.tools = {};
-    for (const [t, title] of [['select', 'Select and move (V)'], ['text', 'Text (T): click or drag on the page'], ['rect', 'Rectangle (R)'], ['ellipse', 'Circle or oval (O)'], ['line', 'Line (L)'], ['arrow', 'Arrow']]) {
-      bar.appendChild(I.tools[t] = btn(IC[t], title, () => setTool(I, t), 'st-tool'));
+    for (const [t, title] of [['select', 'Select and move (V)'], ['hand', 'Hand / pan (H): drag to move around the page'], ['text', 'Text (T): click or drag on the page'], ['rect', 'Rectangle (R)'], ['ellipse', 'Circle or oval (O)'], ['line', 'Line (L)'], ['arrow', 'Arrow']]) {
+      const tb = btn(IC[t], title, () => setTool(I, t), 'st-tool');
+      tb.dataset.tool = t;
+      bar.appendChild(I.tools[t] = tb);
     }
     bar.appendChild(btn(IC.shapes, 'More shapes and icons', (ev) => menu(ev.currentTarget, (m) => {
       const g = h('div', 'st-grid');
@@ -95,7 +97,28 @@
     bar.appendChild(h('span', 'st-sp'));
     I.statusEl = h('span', 'st-status');
     bar.appendChild(I.statusEl);
-    I.bPages = btn(IC.pages, I.kind === 'pptx' ? 'Slides' : 'Pages', () => { nav.classList.toggle('open'); I.navOpen = nav.classList.contains('open'); if (I.navOpen) pagesChanged(I); setTimeout(() => I.fit(), 30); });
+    const pnav = h('span', 'st-pnav');
+    const stepPage = (delta) => {
+      const idx = I.scene.pages.findIndex((p) => p.id === I.pageId);
+      const next = I.scene.pages[idx + delta];
+      if (next) I.showPage(next.id, true);
+    };
+    I.bPrevPage = btn(IC.prev, I.kind === 'pptx' ? 'Previous slide' : 'Previous page', () => stepPage(-1), 'st-pbtn');
+    I.bPrevPage.dataset.act = 'prev-page';
+    I.pageNumEl = btn('1 / 1', I.kind === 'pptx' ? 'Jump to slide' : 'Jump to page', (ev) => menu(ev.currentTarget, (m) => {
+      const noun = I.kind === 'pptx' ? 'Slide' : 'Page';
+      I.scene.pages.forEach((pg, k) => {
+        item(m, `${noun} ${k + 1}${pg.id === I.pageId ? ' ✓' : ''}`, () => I.showPage(pg.id, true));
+      });
+      item(m, `+ New ${noun.toLowerCase()}`, () => I.send([{ op: 'add_page', after: I.pageId }]).then((r) => { const id = r && r.results[0].page; if (id) setTimeout(() => I.showPage(id, true), 30); }));
+    }), 'st-t st-pnum');
+    I.pageNumEl.dataset.act = 'page-jump';
+    I.bNextPage = btn(IC.next, I.kind === 'pptx' ? 'Next slide' : 'Next page', () => stepPage(1), 'st-pbtn');
+    I.bNextPage.dataset.act = 'next-page';
+    pnav.append(I.bPrevPage, I.pageNumEl, I.bNextPage);
+    bar.appendChild(pnav);
+    I.bPages = btn(IC.pages, I.kind === 'pptx' ? 'Slides strip' : 'Pages strip', () => { nav.classList.toggle('open'); I.navOpen = nav.classList.contains('open'); I.bPages.classList.toggle('on', I.navOpen); if (I.navOpen) pagesChanged(I); setTimeout(() => I.fit(), 30); });
+    I.bPages.dataset.act = 'pages-strip';
     bar.appendChild(I.bPages);
     if (I.kind === 'pptx') bar.appendChild(I.bAnim = btn(IC.anim + '<span>Animate</span>', 'Animations on this slide', () => { I.animBox.hidden = !I.animBox.hidden; I.bAnim.classList.toggle('on', !I.animBox.hidden); animsChanged(I); setTimeout(() => I.fit(), 30); }, 'st-w'));
     bar.appendChild(btn(IC.present + '<span>Present</span>', I.kind === 'pptx' ? 'Play the slides full screen, with their animations' : 'Show full screen', () => present(I, I.scene.pages.findIndex((p) => p.id === I.pageId)), 'st-w'));
@@ -112,8 +135,10 @@
       item(m, 'Add to chat', () => window.KCH.addChip(I.path));
       if (I.opts.classic) item(m, 'Open in the plain viewer', () => I.opts.classic());
     })));
-    bar.appendChild(btn(IC.expand, 'Wider editor, with the chat beside it (and back)', () => { const on = document.body.classList.toggle('st-wide'); window.KCH.LS.set('studio:wide', on); setTimeout(() => I.fit(), 60); }));
-    if (window.KCH.LS.get('studio:wide', true) && window.innerWidth >= 1100) document.body.classList.add('st-wide');      // room to work: the editor takes most of the window
+    I.bFull = btn(IC.expand, 'Clean full-pane view: single toolbar beside chat', () => setFull(I, !document.body.classList.contains('st-full')));
+    I.bFull.dataset.act = 'fullscreen';
+    bar.appendChild(I.bFull);
+    if (window.innerWidth >= 1100 && !document.body.classList.contains('st-full')) document.body.classList.add('st-wide');
 
     /* the prompt bar: a request about what is selected, sent to the chat beside the editor */
     const form = h('form', 'st-ai');
@@ -135,13 +160,61 @@
     };
     foot.appendChild(form);
     setTool(I, 'select'); histChanged(I); selChanged(I);
-    if (I.scene.pages.length > 1 || I.kind === 'pptx') { nav.classList.add('open'); I.navOpen = true; }
+    if (I.scene.pages.length > 1 || I.kind === 'pptx') { nav.classList.add('open'); I.navOpen = true; I.bPages.classList.add('on'); }
     pagesChanged(I);
+    syncPageNav(I);
     fonts();
     R.addEventListener('pointerdown', () => { if (!I.editing && !document.activeElement?.closest('.st-props, .st-ai, .st-anim, .st-menu')) return; }, true);
   }
 
-  function setTool(I, t) { I.tool = t; for (const k in I.tools) I.tools[k].classList.toggle('on', k === t); I.view.classList.toggle('drawing', t !== 'select'); }
+  function setFull(I, on) {
+    const next = !!on;
+    document.body.classList.toggle('st-full', next);
+    if (next) {
+      I._wideBeforeFull = document.body.classList.contains('st-wide');
+      document.body.classList.remove('st-wide');
+    } else if (I._wideBeforeFull || window.innerWidth >= 1100) {
+      document.body.classList.add('st-wide');
+    }
+    if (I.bFull) {
+      I.bFull.classList.toggle('on', next);
+      I.bFull.innerHTML = next ? IC.shrink : IC.expand;
+      I.bFull.title = next ? 'Restore Studio toolbars (Esc)' : 'Clean full-pane view: single toolbar beside chat';
+    }
+    if (next) {
+      I._navBeforeFull = !!I.navOpen;
+      if (I.navOpen) {
+        I.nav.classList.remove('open');
+        I.navOpen = false;
+        I.bPages?.classList.remove('on');
+      }
+    } else if (I._navBeforeFull) {
+      I._navBeforeFull = false;
+      I.nav.classList.add('open');
+      I.navOpen = true;
+      I.bPages?.classList.add('on');
+      pagesChanged(I);
+    }
+    I.userZoomed = false;
+    requestAnimationFrame(() => I.fit());
+    setTimeout(() => { if (I.alive) I.fit(); }, 60);
+  }
+  function syncPageNav(I) {
+    if (!I.pageNumEl || !I.scene) return;
+    const pages = I.scene.pages || [];
+    const idx = Math.max(0, pages.findIndex((p) => p.id === I.pageId));
+    const total = pages.length || 1;
+    I.pageNumEl.textContent = `${idx + 1} / ${total}`;
+    if (I.bPrevPage) I.bPrevPage.disabled = idx <= 0;
+    if (I.bNextPage) I.bNextPage.disabled = idx >= total - 1;
+  }
+
+  function setTool(I, t) {
+    I.tool = t;
+    for (const k in I.tools) I.tools[k].classList.toggle('on', k === t);
+    I.view.classList.toggle('drawing', t !== 'select' && t !== 'hand');
+    I.view.classList.toggle('grab', t === 'hand' || !!I.space);
+  }
   function defaults(I, tool) {
     const u = I.unit(), pptx = I.kind === 'pptx';
     if (tool === 'text') return { t: 'text', paras: [], font: pptx ? 'Calibri' : 'Arial', size: r2(Math.max(8, (pptx ? 28 : 26) * u * (pptx ? 0.68 : 1))), color: '#111111', auto: 'height' };
@@ -194,6 +267,7 @@
   const common = (els, k) => { const v = els.map((e) => e[k]); return v.every((x) => JSON.stringify(x) === JSON.stringify(v[0])) ? v[0] : undefined; };
   function selChanged(I) {
     const P = I.props, els = I.selected();
+    I.root?.classList.toggle('has-sel', els.length > 0 || !!I.editing);
     if (document.activeElement && P.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && document.activeElement.type !== 'color') return;   // typing a number: leave the bar be
     P.textContent = '';
     I.aiSel.textContent = els.length ? (els.length === 1 ? els[0].id : `${els.length} selected`) : (I.kind === 'pptx' ? 'this slide' : 'this page');
@@ -302,11 +376,12 @@
     s.innerHTML = `<option value="">${mm(pg.w)} × ${mm(pg.h)} mm</option>` + SIZES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
     s.onchange = () => { if (s.value) I.send([{ op: 'set_page', page: pg.id, preset: s.value }]).then(() => setTimeout(() => I.fit(), 50)); };
     P.append(s, colour('Background', 'Background colour', pg.bg || '#ffffff', (v) => I.send([{ op: 'set_page', page: pg.id, bg: v || '#ffffff' }])));
-    P.appendChild(h('span', 'st-hint', 'Click something to edit it · drag to move · double-click text to type · Space-drag or wheel to pan · Ctrl+wheel to zoom'));
+    P.appendChild(h('span', 'st-hint', 'Click something to edit it · drag to move · double-click text to type · H / Space-drag / Shift+wheel / scrollbars to pan · Ctrl+wheel to zoom'));
   }
 
   /* ---------------------------------------------------------------- pages */
   function pagesChanged(I) {
+    syncPageNav(I);
     const nav = I.nav;
     nav.textContent = '';
     if (!I.navOpen) return;
@@ -330,7 +405,7 @@
       if (I.scene.pages.length > 1) item(m, 'Delete', () => I.send([{ op: 'delete_page', page: pg.id }]));
     });
   }
-  function pageChanged(I) { I.nav.querySelectorAll('.st-thumb').forEach((n) => n.classList.toggle('on', n.dataset.page === I.pageId)); selChanged(I); animsChanged(I); }
+  function pageChanged(I) { I.nav.querySelectorAll('.st-thumb').forEach((n) => n.classList.toggle('on', n.dataset.page === I.pageId)); syncPageNav(I); selChanged(I); animsChanged(I); }
   function thumbsSoon(I) {
     clearTimeout(I._thumbT);
     I._thumbT = setTimeout(() => { if (!I.alive || !I.navOpen) return; const n = I.nav.querySelector(`.st-thumb[data-page="${CSS.escape(I.pageId)}"] img`); if (n) n.src = `/api/studio/thumb?doc=${I.doc}&page=${encodeURIComponent(I.pageId)}&px=260&r=${I.rev}`; }, 1800);
@@ -605,8 +680,8 @@
     });
   }
 
-  function dispose(I) { closeMenu(); clearTimeout(I._thumbT); clearTimeout(I._noteT); if (I._pv) I._pv.stop(); if (I._present) I._present.close(); document.body.classList.remove('st-wide'); }
+  function dispose(I) { closeMenu(); clearTimeout(I._thumbT); clearTimeout(I._noteT); if (I._pv) I._pv.stop(); if (I._present) I._present.close(); document.body.classList.remove('st-wide', 'st-full'); }
 
-  K._ui = { build, setTool, defaults, addImages, selChanged, styleRange, pageChanged, pagesChanged, zoomChanged, histChanged, animsChanged, thumbsSoon, status, note, diskChanged, editCell, dispose, present, preview, player, schedule };
+  K._ui = { build, setTool, setFull, syncPageNav, defaults, addImages, selChanged, styleRange, pageChanged, pagesChanged, zoomChanged, histChanged, animsChanged, thumbsSoon, status, note, diskChanged, editCell, dispose, present, preview, player, schedule };
   K.newDialog = newDialog;
 })();

@@ -15,6 +15,9 @@
 .st-b.st-w { box-shadow: inset 0 0 0 1px var(--line-2); }
 .st-b.tiny { height: 22px; min-width: 22px; padding: 0 3px; }
 .st-b.st-zoom { min-width: 48px; font-variant-numeric: tabular-nums; }
+.st-pnav { display: inline-flex; align-items: center; gap: 1px; flex: none; padding: 0 2px; border-radius: 7px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-2); }
+.st-b.st-pbtn { height: 24px; min-width: 22px; padding: 0 2px; }
+.st-b.st-pnum { height: 24px; min-width: 38px; padding: 0 5px; font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--ink); }
 .st-b.st-tg { font-family: Georgia, 'Times New Roman', serif; font-size: 14px; }
 .st-sep { width: 1px; height: 18px; background: var(--line-2); margin: 0 4px; flex: none; }
 .st-sp { flex: 1 1 8px; min-width: 4px; }
@@ -51,9 +54,41 @@
 .st-view { flex: 1 1 0; min-width: 0; position: relative; overflow: hidden; background: #1b1b1d; outline: none; touch-action: none; cursor: default;
   background-image: radial-gradient(rgba(255, 255, 255, .055) 1px, transparent 1px); background-size: 22px 22px; }
 :root[data-theme="light"] .st-view { background-color: #e9e8e4; background-image: radial-gradient(rgba(0, 0, 0, .07) 1px, transparent 1px); }
-.st-view.grab { cursor: grab; }
-.st-view.grabbing { cursor: grabbing; }
+.st-view.grab, .st-view.grab .st-el { cursor: grab; }
+.st-view.grabbing, .st-view.grabbing .st-el { cursor: grabbing; }
 .st-view.drawing { cursor: crosshair; }
+
+/* overlay scrollbars for zoomed-in horizontal and vertical panning */
+.st-sb {
+  position: absolute;
+  z-index: 5;
+  touch-action: none;
+  user-select: none;
+  background: rgba(15, 15, 17, .26);
+  border-radius: 999px;
+  transition: background-color .15s;
+}
+.st-sb:hover, .st-sb.dragging { background: rgba(15, 15, 17, .52); }
+:root[data-theme="light"] .st-sb { background: rgba(0, 0, 0, .08); }
+:root[data-theme="light"] .st-sb:hover, :root[data-theme="light"] .st-sb.dragging { background: rgba(0, 0, 0, .18); }
+.st-sb[hidden] { display: none !important; }
+.st-sb-x { left: 8px; right: 8px; bottom: 5px; height: 10px; }
+.st-sb-y { top: 8px; bottom: 8px; right: 5px; width: 10px; }
+.st-view.sb-both .st-sb-x { right: 20px; }
+.st-view.sb-both .st-sb-y { bottom: 20px; }
+.st-sb-thumb {
+  position: absolute;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .42);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .28);
+  cursor: pointer;
+  transition: background-color .12s;
+}
+.st-sb:hover .st-sb-thumb, .st-sb.dragging .st-sb-thumb { background: rgba(255, 255, 255, .72); }
+:root[data-theme="light"] .st-sb-thumb { background: rgba(0, 0, 0, .34); box-shadow: none; }
+:root[data-theme="light"] .st-sb:hover .st-sb-thumb, :root[data-theme="light"] .st-sb.dragging .st-sb-thumb { background: rgba(0, 0, 0, .58); }
+.st-sb-x .st-sb-thumb { top: 1px; bottom: 1px; left: 0; }
+.st-sb-y .st-sb-thumb { left: 1px; right: 1px; top: 0; }
 .st-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .st-page { position: relative; background-color: #fff; background-repeat: no-repeat; background-size: 100% 100%; box-shadow: 0 2px 30px rgba(0, 0, 0, .45), 0 0 0 1px rgba(0, 0, 0, .3); overflow: hidden; contain: layout paint; }
 .st-page.st-ghost > .st-el { opacity: 0 !important; }       /* until every layer is decoded, the page's own picture stands cleanly for them */
@@ -181,4 +216,30 @@ body.st-wide #shell { grid-template-columns: 0 0 minmax(360px, 1fr) 1px minmax(0
 body.st-wide #side, body.st-wide #gSide { display: none; }
 body.st-wide #treeWrap, body.st-wide #gTree { display: none; }
 body.st-wide #pane-files { grid-template-rows: minmax(0, 1fr); }
+
+/* right-pane full-height single-bar mode: keep #bar and #center AI chat beside it; clear right-side chrome */
+body.st-full #shell {
+  grid-template-columns: 0 0 minmax(360px, 1fr) 1px minmax(0, 70%);
+}
+body.st-full #side,
+body.st-full #gSide,
+body.st-full #treeWrap,
+body.st-full #gTree,
+body.st-full #rightTabs,
+body.st-full #edTabs,
+body.st-full #edBar {
+  display: none !important;
+}
+body.st-full #pane-files {
+  grid-template-rows: minmax(0, 1fr) !important;
+}
+body.st-full .st-foot {
+  display: none !important;
+}
+body.st-full .st:not(.has-sel) .st-props {
+  display: none !important;
+}
+body.st-full .st-note {
+  bottom: 16px;
+}
 @media (max-width: 600px) { .st-hint, .st-b.st-w span { display: none; } .st-nav.open { width: 84px; } }

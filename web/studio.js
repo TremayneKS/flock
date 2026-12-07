@@ -379,8 +379,14 @@
       this.world = h('div', 'st-world');
       this.pageEl = h('div', 'st-page');
       this.ov = h('div', 'st-ov');
+      this.sbX = h('div', 'st-sb st-sb-x', '<div class="st-sb-thumb"></div>');
+      this.sbY = h('div', 'st-sb st-sb-y', '<div class="st-sb-thumb"></div>');
+      this.sbX.hidden = true;
+      this.sbY.hidden = true;
+      this.sbXThumb = this.sbX.firstElementChild;
+      this.sbYThumb = this.sbY.firstElementChild;
       this.world.appendChild(this.pageEl);
-      this.view.append(this.world, this.ov);
+      this.view.append(this.world, this.ov, this.sbX, this.sbY);
       this.loading = h('div', 'st-loading', '<span class="st-eye"></span><span>Opening…</span>');
       this.root.appendChild(this.loading);
     }
@@ -492,6 +498,7 @@
       this.zoom = clamp(z, 0.02, 24); this.panX = px; this.panY = py;
       this.world.style.transform = `translate(${this.panX}px, ${this.panY}px) scale(${this.zoom})`;
       this.overlay();
+      this.syncScrollbars();
       window.KCS._ui.zoomChanged(this);
       const pg = this.page;
       if (pg && this.kind === 'pdf' && pg.src) {
@@ -500,6 +507,99 @@
         clearTimeout(this._hi);
         if (have && need > have * 1.25 && have < 7000) this._hi = setTimeout(() => this.loadLayers(pg, Math.min(7000, need > 3800 ? 7000 : 3800)), 350);
       }
+    }
+    scrollAxis(axis) {
+      const pg = this.page, V = this.view;
+      if (!pg || !V) return null;
+      const vw = V.clientWidth, vh = V.clientHeight;
+      if (vw < 20 || vh < 20) return null;
+      const isX = axis === 'x';
+      const viewLen = isX ? vw : vh;
+      const pageLen = (isX ? pg.w : pg.h) * this.zoom;
+      const pan = isX ? this.panX : this.panY;
+      const pad = 24;
+      const baseMin = -pad;
+      const baseMax = pageLen + pad;
+      const curMin = -pan;
+      const curMax = viewLen - pan;
+      const contentMin = Math.min(baseMin, curMin);
+      const contentMax = Math.max(baseMax, curMax);
+      const contentSpan = contentMax - contentMin;
+      const scrollRange = contentSpan - viewLen;
+      const overflow = pageLen + pad * 2 > viewLen + 1 || pan < -1 || pan + pageLen > viewLen + 1;
+      if (!overflow || scrollRange <= 1) return null;
+      return { viewLen, contentMin, contentSpan, scrollRange, pos: curMin - contentMin };
+    }
+    syncScrollbars() {
+      if (!this.sbX || !this.sbY) return;
+      const ax = this.scrollAxis('x'), ay = this.scrollAxis('y');
+      this.sbX.hidden = !ax;
+      this.sbY.hidden = !ay;
+      this.view.classList.toggle('sb-both', Boolean(ax && ay));
+      const paint = (bar, thumb, info, isX) => {
+        if (!info) return;
+        const trackLen = isX ? bar.clientWidth : bar.clientHeight;
+        if (trackLen < 16) return;
+        const thumbLen = clamp(Math.round(trackLen * (info.viewLen / info.contentSpan)), 28, trackLen);
+        const maxOffset = Math.max(0, trackLen - thumbLen);
+        const frac = clamp(info.pos / info.scrollRange, 0, 1);
+        const offset = Math.round(frac * maxOffset);
+        if (isX) {
+          thumb.style.width = thumbLen + 'px';
+          thumb.style.transform = `translateX(${offset}px)`;
+        } else {
+          thumb.style.height = thumbLen + 'px';
+          thumb.style.transform = `translateY(${offset}px)`;
+        }
+      };
+      paint(this.sbX, this.sbXThumb, ax, true);
+      paint(this.sbY, this.sbYThumb, ay, false);
+    }
+    wireScrollbar(bar, thumb, axis) {
+      const isX = axis === 'x';
+      bar.addEventListener('pointerdown', (ev) => {
+        if (ev.button !== 0) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        const info = this.scrollAxis(axis);
+        if (!info) return;
+        const rect = bar.getBoundingClientRect();
+        const trackLen = isX ? rect.width : rect.height;
+        const thumbLen = clamp(Math.round(trackLen * (info.viewLen / info.contentSpan)), 28, trackLen);
+        const maxOffset = Math.max(1, trackLen - thumbLen);
+        const clickCoord = (isX ? ev.clientX - rect.left : ev.clientY - rect.top);
+        const setFromOffset = (off) => {
+          const frac = clamp(off / maxOffset, 0, 1);
+          const nextPan = -(info.contentMin + frac * info.scrollRange);
+          this.userZoomed = true;
+          if (isX) this.setView(this.zoom, nextPan, this.panY);
+          else this.setView(this.zoom, this.panX, nextPan);
+        };
+        let grabOffset;
+        if (ev.target === thumb) {
+          const curFrac = clamp(info.pos / info.scrollRange, 0, 1);
+          grabOffset = clickCoord - curFrac * maxOffset;
+        } else {
+          grabOffset = thumbLen / 2;
+          setFromOffset(clickCoord - grabOffset);
+        }
+        bar.classList.add('dragging');
+        try { bar.setPointerCapture(ev.pointerId); } catch { /* ignore */ }
+        const onMove = (e2) => {
+          const coord = isX ? e2.clientX - rect.left : e2.clientY - rect.top;
+          setFromOffset(coord - grabOffset);
+        };
+        const onUp = () => {
+          bar.removeEventListener('pointermove', onMove);
+          bar.removeEventListener('pointerup', onUp);
+          bar.removeEventListener('pointercancel', onUp);
+          bar.classList.remove('dragging');
+          try { bar.releasePointerCapture(ev.pointerId); } catch { /* ignore */ }
+        };
+        bar.addEventListener('pointermove', onMove);
+        bar.addEventListener('pointerup', onUp);
+        bar.addEventListener('pointercancel', onUp);
+      });
     }
     fit() {
       const pg = this.page, r = this.view.getBoundingClientRect();
@@ -803,13 +903,26 @@
     /* ---- pointer: select, move, resize, rotate, pan, marquee, draw */
     wire() {
       const V = this.view;
+      this.wireScrollbar(this.sbX, this.sbXThumb, 'x');
+      this.wireScrollbar(this.sbY, this.sbYThumb, 'y');
       V.addEventListener('wheel', (ev) => {
         ev.preventDefault();
-        if (ev.ctrlKey || ev.metaKey) this.zoomAt(Math.exp(-ev.deltaY * (ev.deltaMode ? 0.05 : 0.0022)), ev.clientX, ev.clientY);
-        else this.setView(this.zoom, this.panX - (ev.shiftKey ? ev.deltaY : ev.deltaX), this.panY - (ev.shiftKey ? 0 : ev.deltaY));
+        if (ev.ctrlKey || ev.metaKey) {
+          this.userZoomed = true;
+          this.zoomAt(Math.exp(-ev.deltaY * (ev.deltaMode ? 0.05 : 0.0022)), ev.clientX, ev.clientY);
+        } else {
+          const scale = ev.deltaMode === 1 ? 18 : ev.deltaMode === 2 ? Math.max(V.clientHeight * 0.85, 240) : 1;
+          const rawX = ev.deltaX * scale;
+          const rawY = ev.deltaY * scale;
+          const dx = ev.shiftKey ? (rawY || rawX) : rawX;
+          const dy = ev.shiftKey ? 0 : rawY;
+          this.userZoomed = true;
+          this.setView(this.zoom, this.panX - dx, this.panY - dy);
+        }
       }, { passive: false });
       V.addEventListener('pointerdown', (ev) => this.down(ev));
       V.addEventListener('dblclick', (ev) => {
+        if (this.tool === 'hand' || ev.target.closest('.st-sb')) return;
         const under = document.elementFromPoint(ev.clientX, ev.clientY);      // (the pointer was captured by the canvas for the drag: the event's own target is the canvas)
         const n = (under && under.closest('.st-el')) || ev.target.closest('.st-el');
         if (!n || this.editing) return;
@@ -820,7 +933,7 @@
         this.select([e.id]); this.editText(e.id);
       });
       V.addEventListener('keydown', (ev) => this.key(ev));
-      V.addEventListener('keyup', (ev) => { if (ev.code === 'Space') { this.space = false; V.classList.remove('grab'); } });
+      V.addEventListener('keyup', (ev) => { if (ev.code === 'Space') { this.space = false; if (this.tool !== 'hand') V.classList.remove('grab'); } });
       V.addEventListener('dragover', (ev) => { if ([...ev.dataTransfer.types].includes('Files')) { ev.preventDefault(); ev.stopPropagation(); } });
       V.addEventListener('drop', (ev) => { const files = [...ev.dataTransfer.files].filter((f) => /^image\//.test(f.type)); if (files.length) { ev.preventDefault(); ev.stopPropagation(); window.KCS._ui.addImages(this, files, this.toWorld(ev.clientX, ev.clientY)); } });
       V.addEventListener('paste', (ev) => {
@@ -828,7 +941,11 @@
         const files = [...(ev.clipboardData?.files || [])].filter((f) => /^image\//.test(f.type));
         if (files.length) { ev.preventDefault(); window.KCS._ui.addImages(this, files); } else if (this.paste()) ev.preventDefault();
       });
-      this.ro = new ResizeObserver(() => { if (!this.fitted || this.autoFit !== false) { const z = this.zoom; this.fit(); if (this.userZoomed) { /* keep the person's zoom */ this.setView(z, this.panX, this.panY); } } });
+      this.ro = new ResizeObserver(() => {
+        if (!this.fitted) { this.fit(); }
+        else if (this.autoFit !== false && !this.userZoomed) { this.fit(); }
+        else { this.overlay(); this.syncScrollbars(); }
+      });
       this.ro.observe(V);
     }
     key(ev) {
@@ -837,7 +954,12 @@
       const done = () => { ev.preventDefault(); ev.stopPropagation(); };
       if (ev.code === 'Space' && !this.space) { this.space = true; this.view.classList.add('grab'); return done(); }
       if (k === 'Delete' || k === 'Backspace') { this.del(); return done(); }
-      if (k === 'Escape') { if (this.tool !== 'select') window.KCS._ui.setTool(this, 'select'); else this.select([]); return done(); }
+      if (k === 'Escape') {
+        if (this.tool !== 'select') window.KCS._ui.setTool(this, 'select');
+        else if (this.sel.size) this.select([]);
+        else if (document.body.classList.contains('st-full')) window.KCS._ui.setFull?.(this, false);
+        return done();
+      }
       if (k.startsWith('Arrow')) { this.nudge((k === 'ArrowLeft' ? -1 : k === 'ArrowRight' ? 1 : 0) * big * u, (k === 'ArrowUp' ? -1 : k === 'ArrowDown' ? 1 : 0) * big * u); return done(); }
       if (mod && k.toLowerCase() === 'z') { this.undo(ev.shiftKey); return done(); }
       if (mod && k.toLowerCase() === 'y') { this.undo(true); return done(); }
@@ -853,10 +975,10 @@
       if (mod && (k === '=' || k === '+')) { this.userZoomed = true; this.zoomAt(1.25); return done(); }
       if (mod && k === '-') { this.userZoomed = true; this.zoomAt(0.8); return done(); }
       if (!mod && k === 'Enter' && this.sel.size === 1) { this.editText([...this.sel][0]); return done(); }
-      if (!mod && k.length === 1 && 'vtrol'.includes(k.toLowerCase())) { window.KCS._ui.setTool(this, { v: 'select', t: 'text', r: 'rect', o: 'ellipse', l: 'line' }[k.toLowerCase()]); return done(); }
+      if (!mod && k.length === 1 && 'vhtrol'.includes(k.toLowerCase())) { window.KCS._ui.setTool(this, { v: 'select', h: 'hand', t: 'text', r: 'rect', o: 'ellipse', l: 'line' }[k.toLowerCase()]); return done(); }
     }
     down(ev) {
-      if (ev.button === 2) return;
+      if (ev.button === 2 || ev.target.closest('.st-sb')) return;
       const V = this.view;
       if (this.editing) { if (ev.target.closest('.st-el.editing')) return; this.endEdit(); }
       V.focus({ preventScroll: true });
@@ -869,7 +991,8 @@
         const end = (e2) => { V.removeEventListener('pointermove', mv); V.removeEventListener('pointerup', end); V.removeEventListener('pointercancel', end); cancelAnimationFrame(raf); raf = 0; try { V.releasePointerCapture(ev.pointerId); } catch { /* gone */ } this.drag = null; this.guides(); up(e2); };
         V.addEventListener('pointermove', mv); V.addEventListener('pointerup', end); V.addEventListener('pointercancel', end);
       };
-      if (ev.button === 1 || this.space) {             // pan
+      if (ev.button === 1 || this.space || this.tool === 'hand') {             // pan
+        ev.preventDefault();
         const p0 = [this.panX, this.panY];
         V.classList.add('grabbing');
         track((e2) => { this.userZoomed = true; this.setView(this.zoom, p0[0] + e2.clientX - start.cx, p0[1] + e2.clientY - start.cy); }, () => V.classList.remove('grabbing'));

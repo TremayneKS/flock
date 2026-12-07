@@ -754,7 +754,7 @@ def test_ui(app):
         page.wait_for_function("n => document.querySelectorAll('.st-page .st-el').length === n", arg=n0)
         check("Ctrl+D duplicates and Delete removes", True)
         # draw a new shape with the rectangle tool
-        page.locator(".st-bar .st-b.st-tool").nth(2).click()
+        page.locator('.st-bar .st-b.st-tool[data-tool="rect"]').click()
         vb = page.locator(".st-view").bounding_box()
         page.mouse.move(vb["x"] + 60, vb["y"] + vb["height"] - 120)
         page.mouse.down()
@@ -762,7 +762,8 @@ def test_ui(app):
         page.mouse.up()
         page.wait_for_function("n => document.querySelectorAll('.st-page .st-el').length === n + 1", arg=n0)
         check("drawing with the rectangle tool adds a shape and selects it", page.evaluate("() => { const s = window.KCS.cur.selected(); return s.length === 1 && s[0].t === 'shape' && s[0].w > 10; }"))
-        # zoom and pan
+        # zoom and pan (scrollbars, Shift+wheel both deltaX and deltaY, Hand tool)
+        check("fitted view hides horizontal and vertical scrollbars", page.evaluate("() => document.querySelector('.st-sb-x').hidden && document.querySelector('.st-sb-y').hidden"))
         z0 = page.evaluate("window.KCS.cur.zoom")
         page.mouse.move(vb["x"] + vb["width"] / 2, vb["y"] + vb["height"] / 2)
         page.keyboard.down("Control")
@@ -770,11 +771,108 @@ def test_ui(app):
         page.keyboard.up("Control")
         page.wait_for_timeout(120)
         z1 = page.evaluate("window.KCS.cur.zoom")
+        check("Ctrl+wheel sets userZoomed and reveals zoomed scrollbars", page.evaluate("() => window.KCS.cur.userZoomed === true && !document.querySelector('.st-sb-x').hidden && !document.querySelector('.st-sb-y').hidden"))
         pan0 = page.evaluate("window.KCS.cur.panY")
         page.mouse.wheel(0, 200)
         page.wait_for_timeout(60)
         check("Ctrl+wheel zooms about the pointer and the wheel pans", z1 > z0 * 1.5 and page.evaluate("window.KCS.cur.panY") == pan0 - 200, (z0, z1))
+        # Shift+wheel horizontal pan: Chromium deltaX case AND deltaY fallback case, plus native deltaX
+        px0, py0 = page.evaluate("() => [window.KCS.cur.panX, window.KCS.cur.panY]")
+        page.evaluate("() => document.querySelector('.st-view').dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, shiftKey: true, deltaX: 140, deltaY: 0 }))")
+        px1, py1 = page.evaluate("() => [window.KCS.cur.panX, window.KCS.cur.panY]")
+        page.evaluate("() => document.querySelector('.st-view').dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, shiftKey: true, deltaX: 0, deltaY: 110 }))")
+        px2, py2 = page.evaluate("() => [window.KCS.cur.panX, window.KCS.cur.panY]")
+        page.evaluate("() => document.querySelector('.st-view').dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, shiftKey: false, deltaX: 90, deltaY: 0 }))")
+        px3, py3 = page.evaluate("() => [window.KCS.cur.panX, window.KCS.cur.panY]")
+        check("Shift+wheel pans horizontally in both deltaX and deltaY modes (and native deltaX)",
+              near(px1, px0 - 140, 0.5) and near(py1, py0, 0.5) and near(px2, px1 - 110, 0.5) and near(py2, py1, 0.5) and near(px3, px2 - 90, 0.5) and near(py3, py2, 0.5),
+              (px0, px1, px2, px3))
+        # Horizontal overlay scrollbar thumb drag
+        sb_before = page.evaluate("() => [window.KCS.cur.panX, window.KCS.cur.panY]")
+        track_b = page.locator(".st-sb-x").bounding_box()
+        tb = page.locator(".st-sb-x .st-sb-thumb").bounding_box()
+        drag_dx = -80 if (tb["x"] + tb["width"] / 2) > (track_b["x"] + track_b["width"] / 2) else 80
+        page.mouse.move(tb["x"] + tb["width"] / 2, tb["y"] + tb["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(tb["x"] + tb["width"] / 2 + drag_dx, tb["y"] + tb["height"] / 2, steps=5)
+        page.mouse.up()
+        page.wait_for_timeout(60)
+        sb_after = page.evaluate("() => [window.KCS.cur.panX, window.KCS.cur.panY]")
+        check("dragging the horizontal scrollbar thumb pans panX without changing panY",
+              abs(sb_after[0] - sb_before[0]) > 40 and near(sb_after[1], sb_before[1], 0.5),
+              (sb_before, sb_after))
+        # Hand tool (H shortcut + toolbar button) pans with left-drag without moving elements
+        page.keyboard.press("h")
+        page.wait_for_timeout(40)
+        check("H activates the Hand tool and grab cursor", page.evaluate("() => window.KCS.cur.tool === 'hand' && document.querySelector('.st-view').classList.contains('grab') && document.querySelector('.st-b.st-tool[data-tool=\"hand\"]').classList.contains('on')"))
+        hp0 = page.evaluate("() => [window.KCS.cur.panX, window.KCS.cur.panY, window.KCS.cur.el('el_title').x]")
+        page.mouse.move(vb["x"] + vb["width"] / 2, vb["y"] + vb["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(vb["x"] + vb["width"] / 2 + 120, vb["y"] + vb["height"] / 2 - 50, steps=5)
+        page.mouse.up()
+        page.wait_for_timeout(60)
+        hp1 = page.evaluate("() => [window.KCS.cur.panX, window.KCS.cur.panY, window.KCS.cur.el('el_title').x]")
+        check("Hand tool left-drag pans the canvas without moving elements",
+              near(hp1[0] - hp0[0], 120, 4) and near(hp1[1] - hp0[1], -50, 4) and near(hp1[2], hp0[2], 0.01),
+              (hp0, hp1))
+        page.keyboard.press("v")
+        page.wait_for_timeout(40)
+        check("V returns to the Select tool", page.evaluate("() => window.KCS.cur.tool === 'select' && !document.querySelector('.st-view').classList.contains('grab')"))
         page.keyboard.press("Control+0")
+        page.wait_for_timeout(60)
+        check("Ctrl+0 refits the page and hides scrollbars", page.evaluate("() => !window.KCS.cur.userZoomed && document.querySelector('.st-sb-x').hidden && document.querySelector('.st-sb-y').hidden"))
+        # full-pane single-bar mode on PDF: right side only, keeping AI chat (#center) and #bar visible (r167)
+        check("Studio opens in normal mode (not full-pane) with chrome visible",
+              page.evaluate("() => !document.body.classList.contains('st-full') && document.getElementById('bar').getBoundingClientRect().height > 20 && document.querySelector('.st-foot').getBoundingClientRect().height > 20"))
+        page.evaluate("() => window.KCS.cur.select([])")
+        page.locator('.st-bar [data-act="fullscreen"]').click()
+        page.wait_for_timeout(120)
+        fs = page.evaluate("""() => {
+          const h = (sel) => { const n = document.querySelector(sel); return n ? Math.round(n.getBoundingClientRect().height) : 0; };
+          const w = (sel) => { const n = document.querySelector(sel); return n ? Math.round(n.getBoundingClientRect().width) : 0; };
+          const st = document.querySelector('.st').getBoundingClientRect();
+          const rt = document.getElementById('right').getBoundingClientRect();
+          const bar = document.querySelector('.st-bar').getBoundingClientRect();
+          return {
+            full: document.body.classList.contains('st-full'),
+            btnOn: document.querySelector('.st-bar [data-act="fullscreen"]').classList.contains('on'),
+            stW: Math.round(st.width), stH: Math.round(st.height),
+            rtW: Math.round(rt.width), rtH: Math.round(rt.height),
+            barTop: Math.round(bar.top), rtTop: Math.round(rt.top), barH: Math.round(bar.height),
+            appBar: h('#bar'), centerW: w('#center'), centerH: h('#center'),
+            rightTabs: h('#rightTabs'), treeWrap: h('#treeWrap'),
+            edTabs: h('#edTabs'), edBar: h('#edBar'), props: h('.st-props'), foot: h('.st-foot'),
+            navOpen: document.querySelector('.st-nav').classList.contains('open'),
+            pnum: document.querySelector('[data-act="page-jump"]').textContent.trim(),
+          };
+        }""")
+        check("full-pane mode keeps #bar and AI chat (#center) beside Studio while clearing all right-side chrome and idle props",
+              fs["full"] and fs["btnOn"] and fs["appBar"] > 20 and fs["centerW"] >= 300 and fs["centerH"] > 200
+              and abs(fs["stW"] - fs["rtW"]) <= 2 and abs(fs["stH"] - fs["rtH"]) <= 2
+              and abs(fs["barTop"] - fs["rtTop"]) <= 2 and fs["barH"] > 20 and not fs["navOpen"]
+              and fs["rightTabs"] == 0 and fs["treeWrap"] == 0
+              and fs["edTabs"] == 0 and fs["edBar"] == 0 and fs["props"] == 0 and fs["foot"] == 0
+              and fs["pnum"] == "1 / 3", fs)
+        # selecting an element in full-pane shows contextual props; deselecting hides it again
+        page.mouse.click(geo("el_title")["cx"], geo("el_title")["cy"])
+        page.wait_for_timeout(60)
+        check("selecting an element in full-pane reveals contextual props",
+              page.evaluate("() => document.querySelector('.st').classList.contains('has-sel') && document.querySelector('.st-props').getBoundingClientRect().height > 20"))
+        page.evaluate("() => window.KCS.cur.select([])")
+        page.wait_for_timeout(60)
+        check("deselecting in full-pane hides props immediately",
+              page.evaluate("() => !document.querySelector('.st').classList.contains('has-sel') && document.querySelector('.st-props').getBoundingClientRect().height === 0"))
+        # page prev/next directly from the single top bar
+        page.locator('.st-bar [data-act="next-page"]').click()
+        page.wait_for_function("() => document.querySelector('[data-act=\"page-jump\"]').textContent.trim() === '2 / 3'", timeout=5000)
+        page.locator('.st-bar [data-act="prev-page"]').click()
+        page.wait_for_function("() => document.querySelector('[data-act=\"page-jump\"]').textContent.trim() === '1 / 3'", timeout=5000)
+        check("page prev/next in the single top bar navigates PDF pages cleanly", True)
+        # exit full-pane restores right-side tabs, props, and AI bar
+        page.locator('.st-bar [data-act="fullscreen"]').click()
+        page.wait_for_timeout(120)
+        check("exiting full-pane restores right-side tabs, props, and AI bar while keeping chat visible",
+              page.evaluate("() => !document.body.classList.contains('st-full') && document.getElementById('bar').getBoundingClientRect().height > 20 && document.getElementById('center').getBoundingClientRect().width >= 300 && document.getElementById('rightTabs').getBoundingClientRect().height > 20 && document.getElementById('edTabs').getBoundingClientRect().height > 20 && document.getElementById('edBar').getBoundingClientRect().height > 20 && document.querySelector('.st-props').getBoundingClientRect().height > 20 && document.querySelector('.st-foot').getBoundingClientRect().height > 20"))
         # the prompt bar hands the request to the chat with the selection
         page.evaluate("() => { window.__sent = []; window.KCH.S.chat = window.KCH.S.chat || 'chat-ui'; window.KCH.send = async (o) => { window.__sent.push(o); }; }")
         page.mouse.click(geo("el_title")["cx"], geo("el_title")["cy"])
@@ -790,6 +888,20 @@ def test_ui(app):
         page.evaluate("p => window.KCF.openFile(p)", str(deck))
         page.wait_for_function("() => window.KCS.cur && window.KCS.cur.kind === 'pptx' && document.querySelector('.st-page .st-el')")
         check("a .pptx opens in the Studio with its slide strip", page.locator(".st-thumb").count() == 3 and page.inner_text('.st-el[data-id="s1_title"]').strip() == "Why long reads")
+        # full-pane single-bar slide navigation on multi-slide PPTX (keeps #bar and AI chat visible)
+        page.locator('.st-bar [data-act="fullscreen"]').click()
+        page.wait_for_timeout(120)
+        check("PPTX full-pane keeps chat and #bar visible, collapses slide strip, hides props, and shows 1 / 3 in top bar",
+              page.evaluate("() => document.body.classList.contains('st-full') && document.getElementById('bar').getBoundingClientRect().height > 20 && document.getElementById('center').getBoundingClientRect().width >= 300 && !document.querySelector('.st-nav').classList.contains('open') && document.querySelector('.st-props').getBoundingClientRect().height === 0 && document.querySelector('[data-act=\"page-jump\"]').textContent.trim() === '1 / 3'"))
+        page.locator('.st-bar [data-act="next-page"]').click()
+        page.wait_for_selector('.st-el[data-id="s2_box"]')
+        check("PPTX single-bar next button flips to slide 2 / 3", page.evaluate("() => document.querySelector('[data-act=\"page-jump\"]').textContent.trim() === '2 / 3'"))
+        page.locator('.st-bar [data-act="prev-page"]').click()
+        page.wait_for_selector('.st-el[data-id="s1_title"]')
+        page.locator('.st-bar [data-act="fullscreen"]').click()
+        page.wait_for_timeout(120)
+        check("exiting PPTX full-screen restores slide strip and all panels",
+              page.evaluate("() => !document.body.classList.contains('st-full') && document.querySelector('.st-nav').classList.contains('open') && document.getElementById('bar').getBoundingClientRect().height > 20"))
         page.locator(".st-thumb").nth(1).click()
         page.wait_for_selector('.st-el[data-id="s2_box"]')
         gb = geo("s2_box")
