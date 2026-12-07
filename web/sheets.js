@@ -788,7 +788,8 @@
     const st = statusFor(ep);
     const dotCls = st === 'ready' ? 'ok' : (st === 'signed out' || st === 'checking') ? 'wait' : 'bad';
     const pillCls = st === 'ready' ? 'ready' : st === 'signed out' ? 'out' : st === 'checking' ? 'chk' : 'off';
-    const pillTxt = (st === 'offline' && statusUnreachable) ? 'unreachable' : st;
+    const customPill = (!statusChecking && !statusUnreachable) ? S.statuses[ep.id]?.pill : '';
+    const pillTxt = (st === 'offline' && statusUnreachable) ? 'unreachable' : (customPill ? customPill.toLowerCase() : st);
     const sw = on ? null : claudeSwitchInfo(ep, cur);
     const noteHtml = sw?.cold
       ? `<small class="m-cold-warn">${esc(sw.text).replace(/(\d+ k)$/, '<span style="white-space:nowrap">$1</span>')}</small>`
@@ -893,7 +894,7 @@
 
     const manage = el('button', 'm-sh-row');
     const hiddenTxt = hiddenCount ? ` (${hiddenCount} hidden)` : '';
-    manage.innerHTML = `<span class="txt"><b>Manage connections…</b><small>Add API keys, local servers, or subscriptions${esc(hiddenTxt)}</small></span>`;
+    manage.innerHTML = `<span class="txt"><b>Sign in &amp; manage connections...</b><small>Claude / ChatGPT accounts, API keys, or local servers${esc(hiddenTxt)}</small></span>`;
     manage.onclick = () => { closeSheet(); window.KCS?.open('connections'); };
     body.appendChild(manage);
   }

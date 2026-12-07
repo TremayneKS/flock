@@ -385,8 +385,10 @@ class PublicReleaseE2E(unittest.TestCase):
         import urllib.parse as _up
         allowed_hosts = {
             "127.0.0.1", "localhost", "www.w3.org", "schemas.openxmlformats.org", "scripts.sil.org",
-            "api.anthropic.com", "api.openai.com", "api.deepseek.com", "generativelanguage.googleapis.com",
-            "openrouter.ai", "api.groq.com", "api.mistral.ai", "api.together.xyz", "api.orcarouter.ai",
+            "api.anthropic.com", "console.anthropic.com", "api.openai.com", "platform.openai.com",
+            "api.deepseek.com", "platform.deepseek.com", "generativelanguage.googleapis.com", "aistudio.google.com",
+            "openrouter.ai", "api.groq.com", "console.groq.com", "api.mistral.ai", "console.mistral.ai",
+            "api.together.xyz", "api.orcarouter.ai", "nodejs.org",
             "opencode.ai", "api.github.com", "github.com", "codeload.github.com",
             "objects.githubusercontent.com", "release-assets.githubusercontent.com",
             "github-releases.githubusercontent.com", "api.openalex.org", "www.ebi.ac.uk",

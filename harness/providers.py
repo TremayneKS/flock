@@ -536,10 +536,15 @@ def _one(ep, base, key, body, on_event, cancel, session, timeout):
 
 def health(ep, timeout=3):
     """Is the endpoint answering? For llama.cpp also returns the server's context size and build."""
-    if ep.get("kind") == "claude-code":
-        return {"ok": bool(config.claude_exe()), **({} if config.claude_exe() else {"error": "the claude CLI is not installed"})}
-    if ep.get("kind") == "codex":
-        return {"ok": bool(config.codex_exe()), **({} if config.codex_exe() else {"error": "the codex CLI is not installed"})}
+    if ep.get("kind") in ("claude-code", "codex"):
+        from . import cli_auth
+        tool = cli_auth.KIND_TO_TOOL[ep["kind"]]
+        st = cli_auth.status(tool, fresh=True)
+        if not st["installed"]:
+            return {"ok": False, "state": "not_installed", "error": f"{st['cli_name']} is not installed"}
+        if not st["signed_in"]:
+            return {"ok": False, "state": "needs_signin", "error": f"{st['cli_name']} needs sign-in"}
+        return {"ok": True, "state": "ready", "detail": st["detail"]}
     if ep.get("kind") == "agy":
         return {"ok": bool(config.agy_exe()), **({} if config.agy_exe() else {"error": "the agy CLI is not installed"})}
     try:
@@ -662,20 +667,15 @@ def _probe_local_models(base, key):
 def endpoint_status(ep, local_cache=None, fast_only=False):
     """One-word status for the model picker: 'ready', 'signed out', or 'offline'."""
     kind = ep.get("kind") or "openai"
-    if kind == "claude-code":
-        if not config.claude_exe():
-            return {"state": "offline", "detail": "CLI not installed"}
-        cred = config.HOME / ".claude" / ".credentials.json"
-        if not _nonempty(cred):
-            return {"state": "signed out", "detail": "Run claude to sign in"}
-        return {"state": "ready", "detail": "Claude plan"}
-    if kind == "codex":
-        if not config.codex_exe():
-            return {"state": "offline", "detail": "CLI not installed"}
-        auth = config.HOME / ".codex" / "auth.json"
-        if not _nonempty(auth):
-            return {"state": "signed out", "detail": "Run codex login"}
-        return {"state": "ready", "detail": "ChatGPT plan"}
+    if kind in ("claude-code", "codex"):
+        from . import cli_auth
+        tool = cli_auth.KIND_TO_TOOL[kind]
+        st = cli_auth.status(tool, fresh=False, fast=fast_only)
+        if st["state"] == "not_installed":
+            return {"state": "offline", "cli_state": "not_installed", "pill": "Not installed", "detail": f"{st['cli_name']} not installed"}
+        if st["state"] == "needs_signin":
+            return {"state": "signed out", "cli_state": "needs_signin", "pill": "Needs sign-in", "detail": st["detail"]}
+        return {"state": "ready", "cli_state": "ready", "pill": "Ready", "detail": st["detail"]}
     if kind == "agy":
         if not config.agy_exe():
             return {"state": "offline", "detail": "CLI not installed"}
@@ -727,11 +727,14 @@ def _compute_statuses():
             bases[b] = keys[0] if keys else ""
     local_cache = {}
     need_agy = any(ep.get("kind") == "agy" for ep in eps)
-    if bases or need_agy:
+    cli_kinds = {ep.get("kind") for ep in eps if ep.get("kind") in ("claude-code", "codex")}
+    if bases or need_agy or cli_kinds:
         import concurrent.futures
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(bases) + 1)) as ex:
+        from . import cli_auth
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(bases) + len(cli_kinds) + 1)) as ex:
             futs = {ex.submit(_probe_local_models, b, k): b for b, k in bases.items()}
             agy_fut = ex.submit(_agy_signed_in) if need_agy else None
+            cli_futs = [ex.submit(cli_auth.status, cli_auth.KIND_TO_TOOL[k], False, False) for k in cli_kinds]
             for f, b in futs.items():
                 try:
                     local_cache[b] = f.result(timeout=1.5)
@@ -740,6 +743,11 @@ def _compute_statuses():
             if agy_fut:
                 try:
                     agy_fut.result(timeout=8.0)
+                except Exception:
+                    pass
+            for cf in cli_futs:
+                try:
+                    cf.result(timeout=6.5)
                 except Exception:
                     pass
     out = {ep["id"]: endpoint_status(ep, local_cache) for ep in eps}

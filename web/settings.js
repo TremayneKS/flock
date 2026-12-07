@@ -43,17 +43,86 @@
   async function after(r) { S.cfg = r.config; await refreshCfg(); window.KCH.repaint?.(); }
 
   /* ---- connections */
+  const QUICK_API_PRESETS = [
+    ['anthropic', 'Anthropic API'],
+    ['openai', 'OpenAI'],
+    ['gemini', 'Gemini'],
+    ['deepseek', 'DeepSeek'],
+    ['openrouter', 'OpenRouter'],
+  ];
+
   function connections(body) {
+    const accHead = el('div', 'set-sec-head');
+    accHead.innerHTML = '<h3>Accounts (sign in with your plan)</h3><button type="button" class="link" data-refresh>Refresh status</button>';
+    body.appendChild(accHead);
+    body.appendChild(el('p', 'muted', 'Use your Claude or ChatGPT subscription with no API key. Install the CLI and sign in right here.'));
+    const cliHost = el('div', '');
+    body.appendChild(cliHost);
+    const cliMount = window.KCH.cliAuth?.mount(cliHost, {
+      mode: 'settings',
+      fresh: true,
+      onConnected: async () => { await refreshCfg(); show('connections'); },
+    });
+    accHead.querySelector('[data-refresh]').onclick = async () => {
+      await cliMount?.refresh(true);
+      toast('Account status refreshed');
+    };
+    window.KCH.onCliConfigChanged = () => {
+      if (dlg.open && dlg.querySelector('nav [data-p="connections"]')?.classList.contains('on') && cliHost.isConnected) {
+        show('connections');
+      }
+    };
+
+    const quickHead = el('div', 'set-sec-head');
+    quickHead.innerHTML = '<h3>Quick add API key</h3>';
+    body.appendChild(quickHead);
+    const qRow = el('div', 'set-quick-api');
+    for (const [pid, label] of QUICK_API_PRESETS) {
+      const b = el('button', 'qc-pill', '+ ' + label);
+      b.type = 'button';
+      b.dataset.pid = pid;
+      b.onclick = () => editEp(body, null, pid);
+      qRow.appendChild(b);
+    }
+    const moreBtn = el('button', 'ghost', 'All providers & local models...');
+    moreBtn.type = 'button';
+    moreBtn.onclick = () => editEp(body, null);
+    qRow.appendChild(moreBtn);
+    body.appendChild(qRow);
+    api('/api/presets').then((r) => {
+      if (!qRow.isConnected) return;
+      const byId = Object.fromEntries((r.presets || []).map((p) => [p.preset, p]));
+      qRow.querySelectorAll('[data-pid]').forEach((b) => {
+        const p = byId[b.dataset.pid];
+        if (p?.env_key_present) {
+          b.textContent = '+ ' + b.textContent.replace(/^\+ /, '').replace(/ •$/, '') + ' •';
+          b.title = `${p.name} (${p.key_env} detected)`;
+        }
+      });
+    }).catch(() => {});
+
     body.appendChild(el('h3', '', 'Model connections'));
-    body.appendChild(el('p', 'muted', 'Your Claude or ChatGPT plan, an API key, or a model on your own machine. Keys are saved in their own files (never in the settings) and are never shown again.'));
-    if (!S.cfg.endpoints.length) body.appendChild(el('p', '', 'Nothing is connected yet.'));
+    body.appendChild(el('p', 'muted', 'Keys are saved in their own files (never in settings JSON) and are never shown again.'));
+    if (!S.cfg.endpoints.length) body.appendChild(el('p', 'muted', 'Nothing is connected yet. Sign in above or pick an API key provider.'));
     for (const ep of S.cfg.endpoints) {
       const c = el('div', 'card');
       const shown = ep.show_in_picker !== false;
+      const epSt = (S.statuses || {})[ep.id];
+      let stPillHtml = '';
+      if (ep.kind === 'claude-code' || ep.kind === 'codex') {
+        const stKey = epSt?.cli_state || (epSt?.state === 'ready' ? 'ready' : epSt?.state === 'signed out' ? 'needs_signin' : epSt?.state === 'offline' ? 'not_installed' : '');
+        if (stKey === 'ready') stPillHtml = '<span class="cli-pill ready">Ready</span>';
+        else if (stKey === 'needs_signin') stPillHtml = '<span class="cli-pill warn">Needs sign-in</span>';
+        else if (stKey === 'not_installed') stPillHtml = '<span class="cli-pill off">Not installed</span>';
+      } else if (ep.kind in { openai: 1, anthropic: 1, 'opencode-go': 1 } && !ep.has_key && !/127\.0\.0\.1|localhost/.test(ep.base || '')) {
+        stPillHtml = '<span class="cli-pill warn">Needs key</span>';
+      } else if (epSt?.state === 'ready') {
+        stPillHtml = '<span class="cli-pill ready">Ready</span>';
+      }
       const tags = [KIND[ep.kind] || ep.kind, ep.id === S.cfg.endpoint ? 'default' : '', !shown ? 'hidden from picker' : '',
-        ep.from_profile ? (ep.detected ? 'found on this computer' : 'profile') : '',
-        ep.kind in { openai: 1, anthropic: 1, 'opencode-go': 1 } && !ep.has_key && !/127\.0\.0\.1|localhost/.test(ep.base || '') ? 'needs a key' : ''].filter(Boolean);
-      c.innerHTML = `<div class="top"><span class="dot"></span><b>${esc(ep.name)}</b>${tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}<span class="spacer"></span>` +
+        ep.from_profile ? (ep.detected ? 'found on this computer' : 'profile') : ''].filter(Boolean);
+      const dotCls = epSt?.state === 'ready' ? ' ok' : epSt?.state === 'signed out' ? ' wait' : epSt?.state === 'offline' ? ' bad' : '';
+      c.innerHTML = `<div class="top"><span class="dot${dotCls}"></span><b>${esc(ep.name)}</b>${stPillHtml}${tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}<span class="spacer"></span>` +
         `<button class="link" data-a="pick" title="Show or hide in the model picker">${shown ? 'Hide' : 'Show'}</button>` +
         `<button class="link" data-a="test">Test</button><button class="link" data-a="edit">Edit</button><button class="link danger-link" data-a="del">Remove</button></div>` +
         `<div class="sub">${esc(ep.base || '')} ${ep.model ? '· model ' + esc(ep.model) : ep.kind === 'claude-code' || ep.kind === 'codex' ? '· the CLI\'s default model' : ''} · window ${KCH.fmtK(ep.context)}${ep.runtime ? ' · started by the harness (' + esc(ep.runtime) + ')' : ''}${ep.vision ? ' · sees images' : ''}${ep.effort_default ? ' · effort ' + esc((ep.levels || []).find((x) => x.id === ep.effort_default)?.label || ep.effort_default) : ''}${ep.key_source ? ' · key from ' + esc(ep.key_source) : ''}</div>`;
@@ -69,7 +138,7 @@
         d.className = 'dot wait';
         const r = await api('/api/endpoints/health?id=' + encodeURIComponent(ep.id)).catch((e) => ({ ok: false, error: e.message }));
         d.className = 'dot ' + (r.ok ? 'ok' : 'bad');
-        toast(r.ok ? `${ep.name} answers${r.n_ctx ? ` (server window ${r.n_ctx.toLocaleString()} tokens)` : ''}` : `${ep.name}: ${r.error || 'no answer'}`);
+        toast(r.ok ? `${ep.name} is ready${r.n_ctx ? ` (server window ${r.n_ctx.toLocaleString()} tokens)` : r.detail ? ` (${r.detail})` : ''}` : `${ep.name}: ${r.error || 'no answer'}`);
       };
       c.querySelector('[data-a="edit"]').onclick = () => editEp(body, ep);
       c.querySelector('[data-a="del"]').onclick = async () => {
@@ -83,15 +152,16 @@
     body.appendChild(add);
   }
 
-  async function editEp(body, ep) {
+  async function editEp(body, ep, initialPreset = '') {
     const presets = ep ? [] : (await api('/api/presets')).presets;
     const blank = { name: '', kind: 'openai', base: 'http://127.0.0.1:8080/v1', model: '', context: 128000, max_output: 16384 };
-    let e = ep ? { ...ep } : { ...blank };
+    const picked = (!ep && initialPreset) ? presets.find((x) => x.preset === initialPreset) : null;
+    let e = ep ? { ...ep } : picked ? { ...blank, ...picked } : { ...blank };
     body.innerHTML = `<h3>${ep ? 'Edit ' + esc(ep.name) : 'New connection'}</h3>`;
     const f = el('div', 'form');
     const groups = {};
     for (const p of presets) (groups[p.group] = groups[p.group] || []).push(p);
-    f.innerHTML = (ep ? '' : `<label>Start from</label><select id="epPreset"><option value="">Choose…</option>${Object.entries(groups).map(([g, ps]) => `<optgroup label="${esc(g)}">${ps.map((p) => `<option value="${esc(p.preset)}">${esc(p.name)}${p.env_key_present ? ' (env key detected)' : ''}</option>`).join('')}</optgroup>`).join('')}</select><div></div><div class="muted" id="epHelp"></div>`) +
+    f.innerHTML = (ep ? '' : `<label>Start from</label><select id="epPreset"><option value="">Choose...</option>${Object.entries(groups).map(([g, ps]) => `<optgroup label="${esc(g)}">${ps.map((p) => `<option value="${esc(p.preset)}">${esc(p.name)}${p.env_key_present ? ' (env key detected)' : ''}</option>`).join('')}</optgroup>`).join('')}</select><div></div><div class="muted" id="epHelp"></div>`) +
       `<label>Name</label><input id="epName">` +
       `<label>Type</label><select id="epKind">${Object.entries(KIND).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select>` +
       `<label class="api">Base URL</label><input class="api" id="epBase" placeholder="http://127.0.0.1:8080/v1">` +
@@ -103,6 +173,20 @@
       `<label class="api">Options</label><div class="chk api"><input type="checkbox" id="epLlama"> llama.cpp server (prompt cache, thinking switch)</div>` +
       `<label>Model picker</label><div class="chk"><input type="checkbox" id="epPicker"> show in the model picker</div>`;
     body.appendChild(f);
+    const cliBox = el('div', '');
+    body.appendChild(cliBox);
+    const setHelp = (p) => {
+      const h = $('epHelp');
+      if (!h) return;
+      h.innerHTML = esc(p?.help || '') + (p?.key_url ? ` <a class="qc-keylink" href="${esc(p.key_url)}" target="_blank" rel="noopener">Get a key</a>` : '');
+    };
+    const renderCliInline = () => {
+      cliBox.innerHTML = '';
+      const tool = e.kind === 'claude-code' ? 'claude' : e.kind === 'codex' ? 'codex' : '';
+      if (tool && window.KCH.cliAuth?.mount) {
+        window.KCH.cliAuth.mount(cliBox, { tools: [tool], mode: 'inline', fresh: false });
+      }
+    };
     const fill = () => {
       $('epName').value = e.name || ''; $('epKind').value = e.kind || 'openai'; $('epBase').value = e.base || '';
       $('epModel').value = e.model || ''; $('epCtx').value = e.context || 128000; $('epOut').value = e.max_output || 16384;
@@ -115,13 +199,19 @@
       const lv = (S.cfg.effort_levels || {})[e.kind] || [];
       $('epEffort').innerHTML = lv.map((x) => `<option value="${esc(x.id)}">${esc(x.label)}: ${esc(x.hint)}</option>`).join('');
       if (lv.length) $('epEffort').value = lv.some((x) => x.id === e.effort) ? e.effort : (e.effort_default || lv[0].id);
+      renderCliInline();
     };
+    if (picked && $('epPreset')) {
+      $('epPreset').value = picked.preset;
+      setHelp(picked);
+    }
     fill();
+    if (picked && !$('epKey').hidden) setTimeout(() => $('epKey')?.focus(), 0);
     $('epKind').onchange = () => { e.kind = $('epKind').value; fill(); };
     $('epPreset')?.addEventListener('change', () => {
       const p = presets.find((x) => x.preset === $('epPreset').value);
       e = p ? { ...blank, ...p } : { ...blank };
-      $('epHelp').textContent = p?.help || '';
+      setHelp(p);
       fill();
     });
     const row = el('div', '', '');

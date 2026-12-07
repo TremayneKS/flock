@@ -237,16 +237,36 @@ _exe_cache = {}  # name -> (ts, env_val, path)
 _EXE_TTL_S = 30.0
 
 
+def clear_exe_cache(name=None):
+    """Clear cached CLI executable paths (e.g. after one-click npm install)."""
+    if name:
+        _exe_cache.pop(name, None)
+    else:
+        _exe_cache.clear()
+
+
+def _npm_global_bin(cmd):
+    """Common npm global bin locations when PATH has not picked up a fresh install yet."""
+    cands = []
+    if os.name == "nt":
+        appdata = os.environ.get("APPDATA") or str(HOME / "AppData" / "Roaming")
+        cands.extend([os.path.join(appdata, "npm", f"{cmd}.cmd"), os.path.join(appdata, "npm", f"{cmd}.exe")])
+    else:
+        cands.extend([str(HOME / ".npm-global" / "bin" / cmd), f"/usr/local/bin/{cmd}"])
+    return cands
+
+
 def claude_exe():
-    """The Claude Code CLI: FLOCK_CLAUDE / KCH_CLAUDE, on PATH, or the native installer's place."""
+    """The Claude Code CLI: FLOCK_CLAUDE / KCH_CLAUDE, on PATH, or the native/npm installer's place."""
     env = os.environ.get("FLOCK_CLAUDE") or os.environ.get("NEST_CLAUDE") or os.environ.get("KCH_CLAUDE") or ""
     hit = _exe_cache.get("claude")
     now = time.monotonic()
     if hit and hit[1] == env and now - hit[0] < _EXE_TTL_S and (not hit[2] or os.path.exists(hit[2])):
         return hit[2]
     found = ""
-    for c in (env, shutil.which("claude"), str(HOME / ".local" / "bin" / "claude.exe"),
-              str(HOME / ".local" / "bin" / "claude")):
+    cands = [env, shutil.which("claude"), str(HOME / ".local" / "bin" / "claude.exe"),
+             str(HOME / ".local" / "bin" / "claude"), *_npm_global_bin("claude")]
+    for c in cands:
         if c and os.path.exists(c):
             found = c
             break
@@ -255,7 +275,7 @@ def claude_exe():
 
 
 def codex_exe():
-    """The Codex CLI: FLOCK_CODEX / KCH_CODEX, on PATH (npm i -g @openai/codex), or the newest build the Codex desktop app ships."""
+    """The Codex CLI: FLOCK_CODEX / KCH_CODEX, on PATH (npm i -g @openai/codex), npm global bin, or the newest build the Codex desktop app ships."""
     env = os.environ.get("FLOCK_CODEX") or os.environ.get("NEST_CODEX") or os.environ.get("KCH_CODEX") or ""
     hit = _exe_cache.get("codex")
     now = time.monotonic()
@@ -269,9 +289,14 @@ def codex_exe():
         if exe:
             found = exe
         else:
-            import glob
-            cands = glob.glob(str(HOME / "AppData" / "Local" / "OpenAI" / "Codex" / "bin" / "*" / "codex.exe"))
-            found = max(cands, key=os.path.getmtime) if cands else ""
+            for c in _npm_global_bin("codex"):
+                if c and os.path.exists(c):
+                    found = c
+                    break
+            if not found:
+                import glob
+                cands = glob.glob(str(HOME / "AppData" / "Local" / "OpenAI" / "Codex" / "bin" / "*" / "codex.exe"))
+                found = max(cands, key=os.path.getmtime) if cands else ""
     _exe_cache["codex"] = (now, env, found)
     return found
 

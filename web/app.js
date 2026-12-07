@@ -1884,44 +1884,289 @@ async function loadEarlier() {
   } catch (e) { toast(e.message); } finally { loadingEarlier = false; }
 }
 
+/* ---- Shared CLI account sign-in cards (Claude Code CLI & Codex CLI) ---- */
+const cliAuthState = { claude: null, codex: null };
+const cliAuthListeners = new Set();
+let cliAuthPollTimer = null;
+
+function notifyCliAuth() {
+  for (const fn of Array.from(cliAuthListeners)) {
+    try { fn(); } catch { /* listener cleaned up */ }
+  }
+  const anyRunning = Object.values(cliAuthState).some((x) => x && x.job && x.job.running);
+  if (anyRunning && !cliAuthPollTimer) {
+    cliAuthPollTimer = setInterval(() => {
+      if (!Object.values(cliAuthState).some((x) => x && x.job && x.job.running)) {
+        clearInterval(cliAuthPollTimer);
+        cliAuthPollTimer = null;
+        return;
+      }
+      refreshCliAuth(false).catch(() => {});
+    }, 1500);
+  } else if (!anyRunning && cliAuthPollTimer) {
+    clearInterval(cliAuthPollTimer);
+    cliAuthPollTimer = null;
+  }
+}
+
+async function refreshCliAuth(fresh = false) {
+  const r = await api('/api/cli/status' + (fresh ? '?fresh=1' : ''));
+  if (r && r.tools) {
+    for (const [k, v] of Object.entries(r.tools)) cliAuthState[k] = v;
+    notifyCliAuth();
+  }
+  return cliAuthState;
+}
+
+function copyText(txt, label = 'Copied') {
+  if (!txt) return;
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(txt).then(() => toast(label)).catch(() => {
+      window.prompt('Copy:', txt);
+    });
+  } else {
+    window.prompt('Copy:', txt);
+  }
+}
+
+function mountCliAccounts(container, opts = {}) {
+  const tools = opts.tools || ['claude', 'codex'];
+  const mode = opts.mode || 'settings'; // 'quick' | 'settings' | 'inline'
+  if (opts.initial) {
+    for (const [k, v] of Object.entries(opts.initial)) {
+      if (v) cliAuthState[k] = v;
+    }
+  }
+  const grid = el('div', 'cli-grid' + (tools.length === 1 ? ' single' : ''));
+  container.appendChild(grid);
+
+  async function activateTool(toolId, btn) {
+    if (btn) btn.disabled = true;
+    try {
+      const r = await api('/api/cli/connect', { tool: toolId, set_default: mode === 'quick' || !S.cfg?.endpoint });
+      if (r.config) S.cfg = r.config;
+      if (r.status) cliAuthState[toolId] = r.status;
+      if (mode === 'quick' && r.id && S.chat) {
+        await api(`/api/chats/${S.chat}/meta`, { endpoint: r.id }).catch(() => {});
+      }
+      toast(`Connected ${r.status?.name || toolId}`);
+      notifyCliAuth();
+      if (opts.onConnected) await opts.onConnected(r);
+      else await KCH.repaint?.();
+      if (mode === 'quick') $('input')?.focus();
+    } catch (e) {
+      toast(e.message || 'Could not connect');
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function runAction(url, body, btn) {
+    if (btn) btn.disabled = true;
+    try {
+      const r = await api(url, body);
+      if (r && r.status) cliAuthState[body.tool] = r.status;
+      notifyCliAuth();
+    } catch (e) {
+      toast(e.message || 'Action failed', 5000);
+      await refreshCliAuth(false).catch(() => {});
+    }
+  }
+
+  function render() {
+    if (!grid.isConnected) {
+      cliAuthListeners.delete(render);
+      return;
+    }
+    grid.innerHTML = '';
+    for (const tid of tools) {
+      const st = cliAuthState[tid];
+      const card = el('div', 'cli-card');
+      if (!st) {
+        card.innerHTML = `<div class="cli-top"><b>${esc(tid === 'claude' ? 'Claude (your plan)' : 'ChatGPT / Codex (your plan)')}</b><span class="cli-pill chk">Checking...</span></div>`;
+        grid.appendChild(card);
+        continue;
+      }
+      const job = st.job;
+      const running = !!(job && job.running);
+      let pillCls = 'off';
+      let pillTxt = st.pill || 'Not installed';
+      if (running) {
+        pillCls = 'busy';
+        pillTxt = job.action === 'install' ? 'Installing...' : 'Signing in...';
+      } else if (st.state === 'ready') {
+        pillCls = 'ready';
+        pillTxt = 'Ready';
+      } else if (st.state === 'needs_signin') {
+        pillCls = 'warn';
+        pillTxt = 'Needs sign-in';
+      } else {
+        pillCls = 'off';
+        pillTxt = 'Not installed';
+      }
+
+      const top = el('div', 'cli-top');
+      top.innerHTML =
+        `<div class="cli-title"><span class="cli-dot ${pillCls}"></span><b>${esc(st.name)}</b>` +
+        `<span class="cli-pill ${pillCls}">${esc(pillTxt)}</span></div>` +
+        '<div class="cli-acts"></div>';
+      const acts = top.querySelector('.cli-acts');
+
+      if (running) {
+        const cancelBtn = el('button', 'ghost sm', 'Cancel');
+        cancelBtn.type = 'button';
+        cancelBtn.onclick = () => runAction('/api/cli/cancel', { tool: tid }, cancelBtn);
+        acts.appendChild(cancelBtn);
+      } else if (st.state === 'not_installed') {
+        const instBtn = el('button', 'primary sm', 'Install');
+        instBtn.type = 'button';
+        if (!st.npm_available) instBtn.title = 'Requires Node.js (npm) on PATH';
+        instBtn.onclick = () => runAction('/api/cli/install', { tool: tid }, instBtn);
+        acts.appendChild(instBtn);
+      } else if (st.state === 'needs_signin') {
+        const signBtn = el('button', 'primary sm', 'Sign in');
+        signBtn.type = 'button';
+        signBtn.onclick = () => runAction('/api/cli/login', { tool: tid, method: 'browser' }, signBtn);
+        acts.appendChild(signBtn);
+        if (st.supports_device) {
+          const devBtn = el('button', 'link sm', 'Device code');
+          devBtn.type = 'button';
+          devBtn.title = 'Sign in with a one-time device code';
+          devBtn.onclick = () => runAction('/api/cli/login', { tool: tid, method: 'device' }, devBtn);
+          acts.appendChild(devBtn);
+        }
+      } else {
+        if (mode === 'quick') {
+          const useBtn = el('button', 'primary sm', tid === 'claude' ? 'Use Claude' : 'Use Codex');
+          useBtn.type = 'button';
+          useBtn.onclick = () => activateTool(tid, useBtn);
+          acts.appendChild(useBtn);
+        } else if (!st.endpoint_connected) {
+          const addBtn = el('button', 'primary sm', 'Add to Flock');
+          addBtn.type = 'button';
+          addBtn.onclick = () => activateTool(tid, addBtn);
+          acts.appendChild(addBtn);
+        }
+        const reBtn = el('button', 'link sm', 'Sign in again');
+        reBtn.type = 'button';
+        reBtn.onclick = () => runAction('/api/cli/login', { tool: tid, method: 'browser' }, reBtn);
+        acts.appendChild(reBtn);
+      }
+      card.appendChild(top);
+
+      const subParts = [st.detail || ''];
+      if (st.state === 'ready' && st.account && mode !== 'quick') subParts.push(st.account);
+      if (st.state === 'not_installed' && !st.npm_available) {
+        const sub = el('div', 'cli-sub');
+        sub.innerHTML = `${esc(st.detail || '')} Node.js (npm) is needed for one-click install (<a href="https://nodejs.org" target="_blank" rel="noopener">nodejs.org</a>).`;
+        card.appendChild(sub);
+      } else {
+        card.appendChild(el('div', 'cli-sub', subParts.filter(Boolean).join(' · ')));
+      }
+
+      const showJob = job && (running || (job.error && st.state !== 'ready') || (job.action === 'login' && st.state !== 'ready' && (job.auth_url || job.device_code)));
+      if (showJob) {
+        const box = el('div', 'cli-flow' + (job.error && !running ? ' err' : ''));
+        if (job.auth_url) {
+          const uRow = el('div', 'cli-auth-row');
+          uRow.innerHTML =
+            `<a class="cli-open-link" href="${esc(job.auth_url)}" target="_blank" rel="noopener">Open sign-in page</a>` +
+            '<button type="button" class="ghost sm" data-copy-url>Copy link</button>';
+          uRow.querySelector('[data-copy-url]').onclick = () => copyText(job.auth_url, 'Sign-in link copied');
+          box.appendChild(uRow);
+          box.appendChild(el('div', 'cli-url-text', job.auth_url));
+        }
+        if (job.device_code) {
+          const cRow = el('div', 'cli-code-row');
+          cRow.innerHTML = `<span class="cli-code-lbl">Code</span><code class="cli-code">${esc(job.device_code)}</code>` +
+            '<button type="button" class="ghost sm" data-copy-code>Copy code</button>';
+          cRow.querySelector('[data-copy-code]').onclick = () => copyText(job.device_code, 'Code copied');
+          box.appendChild(cRow);
+        }
+        if (running && job.action === 'login') {
+          const hint = el('div', 'cli-hint');
+          hint.textContent = job.auth_url
+            ? 'Finish signing in via your browser. This card flips to Ready automatically.'
+            : 'Opening sign-in in your browser... Waiting for auth URL or completion.';
+          if (st.supports_device && job.method !== 'device') {
+            const sw = el('button', 'link sm', 'Use device code instead');
+            sw.type = 'button';
+            sw.style.marginLeft = '6px';
+            sw.onclick = () => runAction('/api/cli/login', { tool: tid, method: 'device' }, sw);
+            hint.appendChild(sw);
+          }
+          box.appendChild(hint);
+        }
+        if (running && job.action === 'install') {
+          const lines = (job.lines || []).slice(-6).join('\n');
+          box.appendChild(el('pre', 'cli-log', lines || `Installing ${st.package}...`));
+        } else if (!running && job.error) {
+          box.appendChild(el('div', 'cli-err', job.error));
+        } else if (running && job.lines && job.lines.length > 1 && !job.auth_url && !job.device_code) {
+          box.appendChild(el('div', 'cli-hint', job.last_line || ''));
+        }
+        card.appendChild(box);
+      }
+
+      grid.appendChild(card);
+    }
+  }
+
+  cliAuthListeners.add(render);
+  render();
+  if (opts.refresh !== false) {
+    refreshCliAuth(!!opts.fresh).catch(() => {});
+  }
+  return { render, refresh: (fresh) => refreshCliAuth(fresh) };
+}
+
+KCH.cliAuth = { state: cliAuthState, refresh: refreshCliAuth, mount: mountCliAccounts };
+
 function quickConnectCard() {
   const wrap = el('div', 'qc-card');
   wrap.innerHTML =
-    '<div class="qc-head"><h2>Connect a model to start</h2>' +
-    '<p class="muted">Plug in an API key, a local server (Ollama, LM Studio, llama.cpp), or your Claude Code / Codex / Antigravity CLI subscription. Keys stay local in <code>keys/</code> (mode 600), never in JSON.</p></div>' +
+    '<div class="qc-head"><h2>Connect an account or API key</h2>' +
+    '<p class="muted">Sign in with your Claude or ChatGPT plan in one click, plug in an API key, or connect a local server. Keys stay local in <code>keys/</code> (mode 600), never in JSON.</p></div>' +
+    '<div class="qc-sec-lbl">Your accounts (no API key needed)</div>' +
+    '<div class="qc-cli" data-cli></div>' +
+    '<div class="qc-sec-lbl">Or connect with an API key / local server</div>' +
     '<div class="qc-pills" data-pills></div>' +
     '<div class="qc-form" data-form></div>';
+  const cliEl = wrap.querySelector('[data-cli]');
   const pillsEl = wrap.querySelector('[data-pills]');
   const formEl = wrap.querySelector('[data-form]');
   const FEATURED = ['anthropic', 'openai', 'gemini', 'deepseek', 'openrouter', 'ollama', 'lmstudio', 'llamacpp'];
   let active = null;
+  let cliMounted = false;
 
   function renderForm(p) {
     active = p;
     pillsEl.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.p === p.preset));
     const isLocal = /127\.0\.0\.1|localhost/.test(p.base || '');
     const envMsg = p.env_key_present ? `<span class="qc-env">Detected in ${esc(p.key_env)}</span>` : '';
+    const keyLink = p.key_url ? ` <a class="qc-keylink" href="${esc(p.key_url)}" target="_blank" rel="noopener">Get a key</a>` : '';
     formEl.innerHTML =
-      `<div class="qc-row"><label>Provider</label><div class="qc-val"><b>${esc(p.name)}</b> ${envMsg}<div class="muted">${esc(p.help || '')}</div></div></div>` +
+      `<div class="qc-row"><label>Provider</label><div class="qc-val"><b>${esc(p.name)}</b> ${envMsg}${keyLink}<div class="muted">${esc(p.help || '')}</div></div></div>` +
       (isLocal ? `<div class="qc-row"><label>Server URL</label><input type="text" data-base value="${esc(p.base || '')}" placeholder="http://127.0.0.1:11434/v1"></div>` : '') +
       `<div class="qc-row"><label>Model</label><input type="text" data-model value="${esc(p.model || '')}" placeholder="model name"></div>` +
       `<div class="qc-row"><label>API key</label><input type="password" data-key autocomplete="off" placeholder="${p.env_key_present ? `Using ${p.key_env} (paste to override)` : isLocal ? 'Optional for local servers' : `Paste your ${p.name} API key`}"></div>` +
-      `<div class="qc-acts"><button type="button" class="primary" data-go>Connect &amp; start</button><button type="button" class="ghost" data-more>All providers &amp; subscriptions…</button></div>` +
+      `<div class="qc-acts"><button type="button" class="primary" data-go>Connect &amp; start</button><button type="button" class="ghost" data-more>All providers &amp; subscriptions...</button></div>` +
       '<div class="qc-status muted" data-status></div>';
     formEl.querySelector('[data-more]').onclick = () => window.KCS?.open('connections', true);
     const goBtn = formEl.querySelector('[data-go]');
     const stEl = formEl.querySelector('[data-status]');
+    const keyInput = formEl.querySelector('[data-key]');
+    keyInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); goBtn.click(); } });
     goBtn.onclick = async () => {
       const model = formEl.querySelector('[data-model]').value.trim() || p.model || '';
-      const key = formEl.querySelector('[data-key]').value.trim();
+      const key = keyInput.value.trim();
       const baseVal = formEl.querySelector('[data-base]')?.value.trim() || p.base;
       if (!isLocal && !key && !p.env_key_present) {
         stEl.textContent = `Paste an API key (or set ${p.key_env || 'an env var'}) to connect.`;
-        formEl.querySelector('[data-key]').focus();
+        keyInput.focus();
         return;
       }
       goBtn.disabled = true;
-      stEl.textContent = 'Saving connection…';
+      stEl.textContent = 'Saving connection...';
       try {
         const epPayload = {
           preset: p.preset,
@@ -1954,6 +2199,14 @@ function quickConnectCard() {
   }
 
   api('/api/presets').then((r) => {
+    if (!cliMounted) {
+      cliMounted = true;
+      mountCliAccounts(cliEl, {
+        mode: 'quick',
+        initial: r.cli || null,
+        fresh: true,
+      });
+    }
     const all = r.presets || [];
     const picks = FEATURED.map((id) => all.find((x) => x.preset === id)).filter(Boolean);
     pillsEl.innerHTML = '';
@@ -1968,6 +2221,10 @@ function quickConnectCard() {
     const firstEnv = picks.find((x) => x.env_key_present);
     if (picks.length) renderForm(firstEnv || picks[0]);
   }).catch(() => {
+    if (!cliMounted) {
+      cliMounted = true;
+      mountCliAccounts(cliEl, { mode: 'quick', fresh: false });
+    }
     const b = el('button', 'primary', 'Add a connection');
     b.onclick = () => window.KCS?.open('connections', true);
     formEl.appendChild(b);
@@ -1986,13 +2243,20 @@ function emptyState() {
   }
   const ep = curEp();
   const needsKey = ep && ['openai', 'anthropic', 'opencode-go'].includes(ep.kind) && !ep.has_key && !/127\.0\.0\.1|localhost/.test(ep.base || '');
-  const ideas = ['Build a landing page for a coffee shop', 'Find and fix the bug in…', 'Explain this project to me', 'Make a chart comparing performance metrics'];
+  const cliTool = ep?.kind === 'claude-code' ? 'claude' : ep?.kind === 'codex' ? 'codex' : '';
+  const epSt = ep ? S.statuses?.[ep.id] : null;
+  const cliNeedsAction = cliTool && epSt && epSt.state !== 'ready';
+  const ideas = ['Build a landing page for a coffee shop', 'Find and fix the bug in...', 'Explain this project to me', 'Make a chart comparing performance metrics'];
   const d = el('div', 'empty-chat', `<h2>What are we building?</h2><div>Working in <b>${esc(base(S.project))}</b> with ${esc(ep?.name || 'the model')}.</div><div class="ideas"></div>`);
   if (needsKey) {
     const warn = el('div', 'qc-warn');
     warn.innerHTML = `<span><b>${esc(ep.name)}</b> needs an API key before sending a message.</span> <button type="button" class="primary">Add API key</button>`;
     warn.querySelector('button').onclick = () => window.KCS?.open('connections');
     d.appendChild(warn);
+  } else if (cliNeedsAction) {
+    const wrap = el('div', 'qc-cli-banner');
+    mountCliAccounts(wrap, { tools: [cliTool], mode: 'inline', fresh: false });
+    d.appendChild(wrap);
   }
   for (const i of ideas) {
     const b = el('button', '', esc(i));
@@ -2306,6 +2570,20 @@ function onEvent(ev) {
   }
   if (ev.type === 'runtime') { runtimeEvent(ev.runtime); return; }
   if (ev.type === 'statuses' && ev.statuses) { S.statuses = ev.statuses; paintModel(); KCH.onStatuses?.(); return; }
+  if (ev.type === 'cli_auth' && ev.tool && ev.status) {
+    cliAuthState[ev.tool] = ev.status;
+    notifyCliAuth();
+    if (ev.config_changed) {
+      api('/api/state').then((st) => {
+        if (st && st.config) {
+          S.cfg = st.config;
+          KCH.repaint?.();
+          KCH.onCliConfigChanged?.();
+        }
+      }).catch(() => {});
+    }
+    return;
+  }
   if (ev.type === 'file') { window.KCF?.onFileEvent(ev); return; }
   if (ev.type === 'browser') { window.KCB?.onState(ev); return; }          // the built-in browser (browser.js)
   if (ev.type === 'studio' || ev.type === 'studio_saved' || ev.type === 'studio_open') { window.KCS?.onEvent(ev); return; }   // the poster and deck editor (studio.js)

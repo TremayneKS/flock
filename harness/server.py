@@ -20,7 +20,7 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import agent, burn_monitor, chat_import, config, desktop, dictation, fork as chat_fork, groups, imports, llm, mcp, meetings, osutil, presets, preview, providers, sections, selfupdate, skills, store, tools, updates
+from . import agent, burn_monitor, chat_import, cli_auth, config, desktop, dictation, fork as chat_fork, groups, imports, llm, mcp, meetings, osutil, presets, preview, providers, sections, selfupdate, skills, store, tools, updates
 from . import computer, effort, resume, subagents
 from . import vision
 from . import runtime as runtime_mod
@@ -722,8 +722,18 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/events":
             return self._events()
         if path == "/api/presets":
+            cli_fast = cli_auth.status_all(fresh=False, fast=True)
             return self._json({"presets": presets.public(), "claude": bool(config.claude_exe()), "codex": bool(config.codex_exe()),
-                               "agy": bool(config.agy_exe())})
+                               "agy": bool(config.agy_exe()), "cli": cli_fast["tools"], "npm_available": cli_fast["npm_available"]})
+        if path == "/api/cli/status":
+            tool = (q.get("tool") or "").strip().lower()
+            fresh = q.get("fresh") == "1"
+            fast = q.get("fast") == "1"
+            if tool:
+                if tool not in cli_auth.TOOLS:
+                    return self._json({"error": f"Unknown CLI: {tool}"}, 400)
+                return self._json({"tool": tool, "status": cli_auth.status(tool, fresh=fresh, fast=fast)})
+            return self._json(cli_auth.status_all(fresh=fresh, fast=fast))
         if path == "/api/sections":
             return sections.http_get(self, path, q)
         if path == "/api/terminal":       # the Terminal tab: what ran (this chat or all chats), what runs now, the shell
@@ -1232,7 +1242,7 @@ class Handler(BaseHTTPRequestHandler):
                 config.save_key(e["id"], key)                         # keys/<id>, never into config.json
             preset = next((p for p in presets.PRESETS if p["preset"] == e.pop("preset", None)), None)
             if preset:                                                # the preset's extras (efforts, level models, key_env)
-                e = {**{k: v for k, v in preset.items() if k not in ("preset", "group", "help", "name")}, **e}
+                e = {**{k: v for k, v in preset.items() if k not in ("preset", "group", "help", "name", "key_url", "cli_tool")}, **e}
 
             def fn(c):
                 lst = c["endpoints"]
@@ -1254,6 +1264,22 @@ class Handler(BaseHTTPRequestHandler):
                 config.delete_key(eid)
             config.load()                                             # the default model moves to the next one
             return self._json({"config": public_config()})
+        if path == "/api/cli/install":
+            _, payload, code = cli_auth.start_install(str(b.get("tool") or "").strip().lower())
+            return self._json(payload, code)
+        if path == "/api/cli/login":
+            _, payload, code = cli_auth.start_login(str(b.get("tool") or "").strip().lower(), b.get("method"))
+            return self._json(payload, code)
+        if path == "/api/cli/cancel":
+            _, payload, code = cli_auth.cancel(str(b.get("tool") or "").strip().lower())
+            return self._json(payload, code)
+        if path == "/api/cli/connect":
+            tool = str(b.get("tool") or "").strip().lower()
+            if tool not in cli_auth.TOOLS:
+                return self._json({"error": f"Unknown CLI: {tool}"}, 400)
+            eid, _ = cli_auth.ensure_endpoint(tool, set_default=bool(b.get("set_default", True)))
+            providers.all_statuses(force=True)
+            return self._json({"ok": True, "id": eid, "config": public_config(), "status": cli_auth.status(tool, fresh=False, fast=True)})
         if path == "/api/runtime/start":
             return self._json(runtime.start(b.get("choice")))
         if path == "/api/runtime/stop":
