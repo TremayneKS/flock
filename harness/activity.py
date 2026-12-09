@@ -77,6 +77,44 @@ def last_line(path, max_bytes=8192):
     return ""
 
 
+def tail_text(path, max_bytes=16384):
+    """Recent output a running command wrote, cleaned of terminal codes; '' when there is none."""
+    if not path:
+        return ""
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as f:
+            f.seek(max(0, size - max_bytes))
+            raw = f.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+    return ANSI.sub("", raw).replace("\r\n", "\n")
+
+
+def active_steps(cid):
+    """All currently running steps for a chat, oldest first, with the end of their output (the Terminal tab)."""
+    with _lock:
+        items = list((_act.get(cid) or {}).items())
+    items.sort(key=lambda kv: kv[1]["since"])
+    now_t = time.time()
+    out = []
+    for key, s in items:
+        rec = {
+            "id": key,
+            "what": s["what"],
+            "since": s["since"],
+            "ago": round(max(0.0, now_t - s["since"]), 1),
+            "bg": bool(s.get("bg")),
+        }
+        if s.get("until"):
+            rec["until"] = s["until"]
+        t = tail_text(s.get("log"))
+        if t:
+            rec["tail"] = t[-8000:]
+        out.append(rec)
+    return out
+
+
 def now(cid):
     """What the page shows for a working chat: the step running longest, or None when no step is running."""
     with _lock:

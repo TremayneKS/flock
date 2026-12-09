@@ -82,6 +82,7 @@
       <button data-tab="files" class="on">Files</button>
       <button data-tab="preview">Preview</button>
       <button data-tab="notes">Notes</button>
+      <button data-tab="terminal" id="termTabBtn" title="The agent's commands live, and a shell of your own"><span class="term-tab-dot" id="termTabDot" aria-hidden="true"></span>Terminal</button>
       <button data-tab="browser" id="brTab" title="The built-in browser: watch the agent use it, or use it yourself">Browser<span class="br-dot" id="brDot" hidden></span></button>
       <div class="spacer"></div>
       <button id="rightClose" class="iconbtn" title="Hide this panel"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
@@ -111,6 +112,51 @@
     <div class="tabpane" id="pane-preview" hidden>
       <div class="urlbar"><input id="prevUrl" placeholder="A project file or http://localhost:5173" spellcheck="false"><button class="link" id="prevGo">Open</button><button class="link" id="prevReload">Reload</button></div>
       <iframe id="prevFrame" title="Preview" sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-modals"></iframe>
+    </div>
+    <div class="tabpane" id="pane-terminal" hidden>
+      <div class="term-head">
+        <span class="term-live idle" id="termStatus"><i class="dot" aria-hidden="true"></i><span id="termStatusText">Ready</span></span>
+        <div class="seg sm term-scope" id="termScope" role="group" aria-label="Terminal scope">
+          <button type="button" data-scope="chat" class="on">This chat</button>
+          <button type="button" data-scope="all">All chats</button>
+        </div>
+        <div class="spacer"></div>
+        <button type="button" class="term-act" id="termWrapBtn" title="Toggle line wrap">Wrap</button>
+        <button type="button" class="term-act" id="termCopyBtn" title="Copy visible terminal output">Copy</button>
+        <button type="button" class="term-act" id="termClearBtn" title="Clear terminal view">Clear</button>
+      </div>
+      <div class="term-filters" id="termFilters" role="tablist" aria-label="Filter terminal entries">
+        <button type="button" data-filter="all" class="on">All</button>
+        <button type="button" data-filter="cmd">Cmd</button>
+        <button type="button" data-filter="user">You</button>
+        <button type="button" data-filter="file">Files</button>
+        <button type="button" data-filter="tool">Tools</button>
+        <button type="button" data-filter="sub">Subs</button>
+        <button type="button" data-filter="err">Errors<span class="term-cnt" id="termErrCnt" hidden>0</span></button>
+      </div>
+      <div class="term-active" id="termActive" hidden></div>
+      <div class="term-cleared" id="termClearedBar" hidden>
+        <span>View cleared</span>
+        <button type="button" class="link" id="termRestoreBtn">Show history</button>
+      </div>
+      <div class="term-body-wrap">
+        <div class="term-feed scroll" id="termFeed" role="log" aria-live="polite" aria-label="Interactive and agent terminal output"></div>
+        <button type="button" class="term-jump" id="termJumpBtn" hidden>↓ Live</button>
+      </div>
+      <div class="term-prompt-wrap" id="termPromptWrap">
+        <div class="term-comp" id="termComp" hidden role="listbox" aria-label="Autocomplete suggestions"></div>
+        <div class="term-cwd-bar">
+          <span class="term-cwd-path" id="termCwd" title="Current working directory"></span>
+          <button type="button" class="term-cwd-btn on" id="termFollowBtn" title="Automatically follow directories when the model runs cd">Follow model</button>
+          <select class="term-shell-sel" id="termShellSel" title="Shell for typed commands" aria-label="Shell"></select>
+        </div>
+        <div class="term-input-row" id="termInputRow">
+          <span class="term-ps1" id="termPs1">$</span>
+          <input type="text" id="termInput" class="term-input" placeholder="Type a command (cd, ls, git status, python...)" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Terminal command input">
+          <button type="button" class="term-run-btn" id="termRunBtn" title="Run command (Enter)">Run</button>
+          <button type="button" class="term-stop-btn" id="termStopBtn" title="Interrupt running command (Ctrl+C)" hidden>Stop</button>
+        </div>
+      </div>
     </div>
     <div class="tabpane" id="pane-browser" hidden>
       <div class="urlbar brbar">
@@ -158,6 +204,7 @@
 <script src="/static/dictation.js"></script>
 <script src="/static/viewers.js"></script>
 <script src="/static/files.js"></script>
+<script src="/static/terminal.js"></script>
 <script src="/static/browser.js"></script>
 <script src="/static/settings.js"></script>
 <script src="/static/chat-import.js"></script>

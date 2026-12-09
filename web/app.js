@@ -2225,12 +2225,14 @@ function connect() {
     if (_es !== es) return;
     es.close();
     _es = null;
+    window.KCT?.onConn?.(false);
     if (!_esRetry) _esRetry = setTimeout(connect, 2000);
   };
   // after a reconnect (the app restarted, the network blipped) events may have been missed: ask the app what runs
   es.onopen = () => {
     if (_es !== es) return;
     _lastSseAt = Date.now();
+    window.KCT?.onConn?.(true);
     if (connectedOnce) { syncBusy(true); window.KCC?.load(); KCH.onReconnect?.(); }
     connectedOnce = true;
   };
@@ -2297,6 +2299,7 @@ KCH.reconnectEvents = reconnectEvents;
 KCH.onAppResume = onAppResume;
 
 function onEvent(ev) {
+  window.KCT?.onEvent?.(ev);          // the Terminal tab (terminal.js) sees every event first
   if (ev.chat && ev.type !== 'activity' && ev.type !== 'turn_end') {   // anything it shows is a step: "last step" restarts
     const a = S.act[ev.chat];
     if (!a || !a.what) S.act[ev.chat] = { what: '', at: Date.now(), idle: true };
@@ -2499,6 +2502,7 @@ function setBusy() {
   $('sendBtn').hidden = b && !hasDraft;
   $('sendBtn').title = b ? 'Steer (send while working)' : 'Send (Enter)';
   document.body.classList.toggle('busy', S.busy.size > 0);
+  window.KCT?.onBusy?.();
   const rs = $('runState');
   const ep = curEp();
   const intEng = ep?.kind === 'codex' || ep?.kind === 'agy';
@@ -2626,6 +2630,7 @@ async function openChat(id, opts = {}) {
   setBusy();
   KCH.onOpenChat?.(id, r.meta);
   window.KCG?.onOpenChat?.(id, r.meta, r.group_live);
+  window.KCT?.onOpenChat?.(id, r.meta);
   const tRender = performance.now() - tRender0;
   const tTotal = performance.now() - t0;
   if (tTotal >= SLOW_MS) reportSlow('open', id, tTotal, `fetch=${Math.round(tFetch)}ms render=${Math.round(tRender)}ms msgs=${(r.messages || []).length}`);

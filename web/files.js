@@ -337,8 +337,15 @@
 
   /* ---------------------------------------------------------------- tabs of the panel */
   function showPane(name) {
-    document.querySelectorAll('#rightTabs [data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
-    for (const p of ['files', 'preview', 'notes', 'browser']) $('pane-' + p).hidden = p !== name;
+    document.querySelectorAll('#rightTabs [data-tab]').forEach((b) => {
+      b.classList.toggle('on', b.dataset.tab === name);
+      if (b.dataset.tab === name) b.scrollIntoView({ block: 'nearest', inline: 'nearest' });   // a narrow tab bar scrolls to it
+    });
+    for (const p of ['files', 'preview', 'notes', 'terminal', 'browser']) {
+      const pane = $('pane-' + p);
+      if (pane) pane.hidden = p !== name;
+    }
+    window.KCT?.onShown?.(name === 'terminal');
     window.KCB?.shown(name === 'browser');
   }
   document.querySelectorAll('#rightTabs [data-tab]').forEach((b) => { b.onclick = () => showPane(b.dataset.tab); });

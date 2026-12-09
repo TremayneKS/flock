@@ -726,6 +726,21 @@ class Handler(BaseHTTPRequestHandler):
                                "agy": bool(config.agy_exe())})
         if path == "/api/sections":
             return sections.http_get(self, path, q)
+        if path == "/api/terminal":       # the Terminal tab: what ran (this chat or all chats), what runs now, the shell
+            from . import terminal_feed
+            cid = q.get("chat") or ""
+            scope = q.get("scope") or "chat"
+            try:
+                limit = int(q.get("limit") or 250)
+            except ValueError:
+                limit = 250
+            snap = terminal_feed.snapshot(chat_id=cid or None, scope=scope, limit=limit)
+            busy_all = agent.busy_chats()
+            snap["busy"] = bool((cid in busy_all) if scope == "chat" and cid else busy_all)
+            return self._json(snap)
+        if path == "/api/terminal/state":
+            from . import terminal_shell
+            return self._json(terminal_shell.state(q.get("chat") or None))
         if path == "/api/chats":
             return self._json(chat_list(q.get("project") or None))
         if path == "/api/busy":           # which chats have a turn running (the page checks it after a reconnect)
@@ -935,6 +950,32 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(sections.ai_manage(b.get("args") or {}, chat=ch, emit=em))
         if path.startswith("/api/sections/"):
             return sections.http_post(self, path, b)
+        if path.startswith("/api/terminal/"):             # the Terminal tab's own shell: run, type, stop, settings, Tab
+            from . import terminal_shell
+            cid = str(b.get("chat") or "").strip() or None
+            try:
+                if path == "/api/terminal/run":
+                    return self._json(terminal_shell.run_command(cid, b.get("command") or "", shell=b.get("shell"),
+                                                                 cwd=b.get("cwd")))
+                if path == "/api/terminal/stdin":
+                    return self._json(terminal_shell.send_stdin(cid, b.get("data") or "", eof=bool(b.get("eof"))))
+                if path == "/api/terminal/stop":
+                    return self._json(terminal_shell.stop_command(cid))
+                if path == "/api/terminal/config":
+                    return self._json(terminal_shell.configure(
+                        cid,
+                        shell=b["shell"] if "shell" in b else None,
+                        cwd=b["cwd"] if "cwd" in b else None,
+                        follow_model=b["follow_model"] if "follow_model" in b else None,
+                    ))
+                if path == "/api/terminal/complete":
+                    return self._json(terminal_shell.complete(cid, line=b.get("line") or "", cursor=b.get("cursor"),
+                                                              shell=b.get("shell")))
+            except ValueError as e:
+                return self._json({"ok": False, "error": str(e)}, 400)
+            except RuntimeError as e:
+                return self._json({"ok": False, "error": str(e)}, 409)
+            return self._json({"ok": False, "error": "unknown"}, 404)
         if path.startswith("/api/studio/"):               # the poster, PDF and presentation editor, and its agent tools
             from . import studio
             return studio.http_post(self, path, b)

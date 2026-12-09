@@ -2,6 +2,7 @@
 TodoWrite, Skill), plus Browser (Playwright) and Notes (the chat's memory).
 Descriptions are kept short: every word here is in every request's prefix."""
 import base64
+import codecs
 import difflib
 import fnmatch
 import json
@@ -499,7 +500,8 @@ def t_bash(ctx, a):
                                          "waits": waits}), encoding="utf-8")
         except OSError:
             pass
-        why, steered = _wait_cmd(ctx, lambda: proc.poll() is None, lambda: kill_tree(proc.pid), t0, timeout, waits)
+        why, steered = _wait_cmd(ctx, lambda: proc.poll() is None, lambda: kill_tree(proc.pid), t0, timeout, waits,
+                                 out_f=out_f)
         proc.wait()
         out = _read_out(out_f)
     else:                            # outside a turn (the gate's test run): a plain pipe
@@ -536,12 +538,44 @@ def _read_out(f, limit=8 * 1024 * 1024):
     return data[:limit] + (b"\n[... output cut at 8 MB]" if len(data) > limit else b"")
 
 
-def _wait_cmd(ctx, running, kill, t0, timeout, waits, tick=0.05):
-    """Wait for a command: Stop, a message from the user (steer) and the time limit cut it short. Returns (why, steered)."""
+def _wait_cmd(ctx, running, kill, t0, timeout, waits, tick=0.05, out_f=None):
+    """Wait for a command: Stop, a message from the user (steer) and the time limit cut it short. Returns (why, steered).
+    With out_f (the file the command writes to), its output goes to the page as it comes (tool_output, the Terminal
+    tab), at most every 0.25 s and 64 KB in all."""
     why = None
     steer = getattr(ctx, "steer", None)
     steered = False
+    stream = {"pos": 0, "sent": 0, "last": t0}
+    stream_cap = 65536
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")    # a character split between two reads stays whole
+    call_id = getattr(ctx, "call_id", "") or ""
+
+    def pump_out():
+        if not out_f or stream["sent"] >= stream_cap or not getattr(ctx, "emit", None):
+            return
+        now_t = time.time()
+        if now_t - stream["last"] < 0.25:
+            return
+        stream["last"] = now_t
+        try:
+            with open(out_f, "rb") as fh:
+                fh.seek(stream["pos"])
+                data = fh.read(min(8192, stream_cap - stream["sent"]))
+        except OSError:
+            return
+        if not data:
+            return
+        stream["pos"] += len(data)
+        stream["sent"] += len(data)
+        txt = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", decoder.decode(data)).replace("\r\n", "\n")
+        if txt:
+            try:
+                ctx.emit({"type": "tool_output", "call_id": call_id, "chunk": txt})
+            except Exception:
+                pass
+
     while running():
+        pump_out()
         if ctx.cancel.is_set():
             why = "stopped by the user"
             break

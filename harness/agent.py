@@ -74,6 +74,11 @@ class Run:
 
 def emit(cid, ev):
     _track(cid, ev)
+    try:                                        # the Terminal tab's feed (terminal_feed.py): commands, files, tools, output
+        from . import terminal_feed
+        terminal_feed.record(cid, ev)
+    except Exception:
+        pass
     fwd = subagents.forward(cid, ev)            # a running tool-call subagent also updates its parent's embedded card
     if fwd and ev.get("type") == "file":
         return
