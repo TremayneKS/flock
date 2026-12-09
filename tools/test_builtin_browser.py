@@ -526,8 +526,8 @@ def test_ui(app, base):
         page.goto(app.url("/"))
         page.wait_for_function("() => window.KCB && window.KCF && window.KCH")
         page.evaluate("() => window.KCH.showRight()")
-        check("the panel has a Browser tab next to Files, Preview and Notes",
-              page.eval_on_selector_all("#rightTabs [data-tab]", "els => els.map(e => e.dataset.tab)") == ["files", "preview", "notes", "browser"])
+        check("the panel has a Browser tab next to Files, Preview, Notes and Terminal",
+              page.eval_on_selector_all("#rightTabs [data-tab]", "els => els.map(e => e.dataset.tab)") == ["files", "preview", "notes", "terminal", "browser"])
         page.click("#rightTabs [data-tab=browser]")
         check("the Browser tab shows its pane (and hides the others)", page.is_visible("#pane-browser") and not page.is_visible("#pane-files"))
         check("closed: it says how to start", "browser is closed" in page.inner_text("#brEmpty").lower())
