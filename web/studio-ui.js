@@ -101,26 +101,26 @@
     const stepPage = (delta) => {
       const idx = I.scene.pages.findIndex((p) => p.id === I.pageId);
       const next = I.scene.pages[idx + delta];
-      if (next) I.showPage(next.id, true);
+      if (next) I.showPage(next.id, false, { align: 'top' });
     };
     I.bPrevPage = btn(IC.prev, I.kind === 'pptx' ? 'Previous slide' : 'Previous page', () => stepPage(-1), 'st-pbtn');
     I.bPrevPage.dataset.act = 'prev-page';
     I.pageNumEl = btn('1 / 1', I.kind === 'pptx' ? 'Jump to slide' : 'Jump to page', (ev) => menu(ev.currentTarget, (m) => {
       const noun = I.kind === 'pptx' ? 'Slide' : 'Page';
       I.scene.pages.forEach((pg, k) => {
-        item(m, `${noun} ${k + 1}${pg.id === I.pageId ? ' ✓' : ''}`, () => I.showPage(pg.id, true));
+        item(m, `${noun} ${k + 1}${pg.id === I.pageId ? ' ✓' : ''}`, () => I.showPage(pg.id, false, { align: 'top' }));
       });
-      item(m, `+ New ${noun.toLowerCase()}`, () => I.send([{ op: 'add_page', after: I.pageId }]).then((r) => { const id = r && r.results[0].page; if (id) setTimeout(() => I.showPage(id, true), 30); }));
+      item(m, `+ New ${noun.toLowerCase()}`, () => I.send([{ op: 'add_page', after: I.pageId }]).then((r) => { const id = r && r.results[0].page; if (id) setTimeout(() => I.showPage(id, false, { align: 'top' }), 30); }));
     }), 'st-t st-pnum');
     I.pageNumEl.dataset.act = 'page-jump';
     I.bNextPage = btn(IC.next, I.kind === 'pptx' ? 'Next slide' : 'Next page', () => stepPage(1), 'st-pbtn');
     I.bNextPage.dataset.act = 'next-page';
     pnav.append(I.bPrevPage, I.pageNumEl, I.bNextPage);
     bar.appendChild(pnav);
-    I.bPages = btn(IC.pages, I.kind === 'pptx' ? 'Slides strip' : 'Pages strip', () => { nav.classList.toggle('open'); I.navOpen = nav.classList.contains('open'); I.bPages.classList.toggle('on', I.navOpen); if (I.navOpen) pagesChanged(I); setTimeout(() => I.fit(), 30); });
+    I.bPages = btn(IC.pages, I.kind === 'pptx' ? 'Slides strip' : 'Pages strip', () => { nav.classList.toggle('open'); I.navOpen = nav.classList.contains('open'); I.bPages.classList.toggle('on', I.navOpen); if (I.navOpen) pagesChanged(I); setTimeout(() => { if (!I.userZoomed) I.fit(); else { I.overlay(); I.syncScrollbars(); } }, 30); });
     I.bPages.dataset.act = 'pages-strip';
     bar.appendChild(I.bPages);
-    if (I.kind === 'pptx') bar.appendChild(I.bAnim = btn(IC.anim + '<span>Animate</span>', 'Animations on this slide', () => { I.animBox.hidden = !I.animBox.hidden; I.bAnim.classList.toggle('on', !I.animBox.hidden); animsChanged(I); setTimeout(() => I.fit(), 30); }, 'st-w'));
+    if (I.kind === 'pptx') bar.appendChild(I.bAnim = btn(IC.anim + '<span>Animate</span>', 'Animations on this slide', () => { I.animBox.hidden = !I.animBox.hidden; I.bAnim.classList.toggle('on', !I.animBox.hidden); animsChanged(I); setTimeout(() => { if (!I.userZoomed) I.fit(); else { I.overlay(); I.syncScrollbars(); } }, 30); }, 'st-w'));
     bar.appendChild(btn(IC.present + '<span>Present</span>', I.kind === 'pptx' ? 'Play the slides full screen, with their animations' : 'Show full screen', () => present(I, I.scene.pages.findIndex((p) => p.id === I.pageId)), 'st-w'));
     bar.appendChild(btn(IC.exportI + '<span>Export</span>', 'Export', (ev) => menu(ev.currentTarget, (m) => {
       item(m, 'PDF, print ready', () => exportAs(I, 'pdf'), I.kind === 'pdf' ? 'this file' : '.pdf');
@@ -139,6 +139,7 @@
     I.bFull.dataset.act = 'fullscreen';
     bar.appendChild(I.bFull);
     if (window.innerWidth >= 1100 && !document.body.classList.contains('st-full')) document.body.classList.add('st-wide');
+
 
     /* the prompt bar: a request about what is selected, sent to the chat beside the editor */
     const form = h('form', 'st-ai');
@@ -176,6 +177,7 @@
     } else if (I._wideBeforeFull || window.innerWidth >= 1100) {
       document.body.classList.add('st-wide');
     }
+
     if (I.bFull) {
       I.bFull.classList.toggle('on', next);
       I.bFull.innerHTML = next ? IC.shrink : IC.expand;
@@ -376,7 +378,7 @@
     s.innerHTML = `<option value="">${mm(pg.w)} × ${mm(pg.h)} mm</option>` + SIZES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
     s.onchange = () => { if (s.value) I.send([{ op: 'set_page', page: pg.id, preset: s.value }]).then(() => setTimeout(() => I.fit(), 50)); };
     P.append(s, colour('Background', 'Background colour', pg.bg || '#ffffff', (v) => I.send([{ op: 'set_page', page: pg.id, bg: v || '#ffffff' }])));
-    P.appendChild(h('span', 'st-hint', 'Click something to edit it · drag to move · double-click text to type · H / Space-drag / Shift+wheel / scrollbars to pan · Ctrl+wheel to zoom'));
+    P.appendChild(h('span', 'st-hint', 'Click to select · Double-click text to edit · Space+drag to pan · Ctrl+wheel to zoom'));
   }
 
   /* ---------------------------------------------------------------- pages */
@@ -389,11 +391,11 @@
       const d = h('div', 'st-thumb' + (pg.id === I.pageId ? ' on' : ''));
       d.dataset.page = pg.id;
       d.innerHTML = `<b>${k + 1}</b><span class="im" style="aspect-ratio:${pg.w}/${pg.h}"><img loading="lazy" alt="" src="/api/studio/thumb?doc=${I.doc}&page=${encodeURIComponent(pg.id)}&px=260&r=${I.rev}"></span>`;
-      d.onclick = () => I.showPage(pg.id, true);
+      d.onclick = () => I.showPage(pg.id, false, { align: 'top' });
       d.oncontextmenu = (ev) => { ev.preventDefault(); pageMenu(I, d, pg, k); };
       nav.appendChild(d);
     });
-    const add = btn('+', I.kind === 'pptx' ? 'New slide' : 'New page', () => I.send([{ op: 'add_page', after: I.pageId }]).then((r) => { const id = r && r.results[0].page; if (id) setTimeout(() => I.showPage(id, true), 30); }), 'addpage');
+    const add = btn('+', I.kind === 'pptx' ? 'New slide' : 'New page', () => I.send([{ op: 'add_page', after: I.pageId }]).then((r) => { const id = r && r.results[0].page; if (id) setTimeout(() => I.showPage(id, false, { align: 'top' }), 30); }), 'addpage');
     nav.appendChild(add);
   }
   function pageMenu(I, anchor, pg, k) {
@@ -506,7 +508,7 @@
     const head = h('div', 'st-ahead', `<b>Animations on this slide</b><span>${anims.length ? anims.length + (anims.length === 1 ? ' step' : ' steps') : 'none yet: select something and choose Animate'}</span>`);
     head.appendChild(h('span', 'st-sp'));
     head.appendChild(btn(IC.play + '<span>Play</span>', 'Preview this slide\'s animations on the canvas', () => preview(I), 'st-w'));
-    head.appendChild(btn(IC.x, 'Close', () => { B.hidden = true; I.bAnim.classList.remove('on'); setTimeout(() => I.fit(), 30); }, 'tiny'));
+    head.appendChild(btn(IC.x, 'Close', () => { B.hidden = true; I.bAnim.classList.remove('on'); setTimeout(() => { if (!I.userZoomed) I.fit(); else { I.overlay(); I.syncScrollbars(); } }, 30); }, 'tiny'));
     B.appendChild(head);
     const list = h('div', 'st-alist');
     const put = (next) => I.send([{ op: 'set_animation', page: pg.id, anims: next }]);

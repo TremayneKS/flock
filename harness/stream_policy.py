@@ -23,6 +23,39 @@ def join(words):
     return "".join(w[2] for w in words).strip()
 
 
+def trim_blatant_loop(words):
+    """Collapse only blatant runaway Whisper repetition loops (4+ consecutive identical 2..6-word phrases, or
+    6+ consecutive identical single words) down to 1 (multi-word) or 2 (single-word) occurrences.
+    Never drops normal speech, soft speech, natural emphasis, or zero-duration turbo timestamps."""
+    if not words or len(words) < 6:
+        return list(words) if words else []
+    cur = list(words)
+    cur_norm = [norm(w[2]) for w in cur]
+    for unit in range(6, 0, -1):
+        min_reps = 6 if unit == 1 else 4
+        keep_reps = 2 if unit == 1 else 1
+        if len(cur) < unit * min_reps:
+            continue
+        out, out_norm, i = [], [], 0
+        while i < len(cur):
+            if i + unit * min_reps <= len(cur):
+                pat = cur_norm[i:i + unit]
+                if any(pat):
+                    reps = 1
+                    while i + (reps + 1) * unit <= len(cur) and cur_norm[i + reps * unit:i + (reps + 1) * unit] == pat:
+                        reps += 1
+                    if reps >= min_reps:
+                        out.extend(cur[i:i + keep_reps * unit])
+                        out_norm.extend(cur_norm[i:i + keep_reps * unit])
+                        i += reps * unit
+                        continue
+            out.append(cur[i])
+            out_norm.append(cur_norm[i])
+            i += 1
+        cur, cur_norm = out, out_norm
+    return cur
+
+
 class Region:
     """A settled stretch of the recording: its live text, and the accurate model's text once polished."""
 

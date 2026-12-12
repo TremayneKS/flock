@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 
 from . import config, osutil
-from .stream_policy import RATE, Stream, accept_polish
+from .stream_policy import RATE, Stream, accept_polish, trim_blatant_loop
 
 _lock = threading.Lock()           # one request at a time to the worker
 _proc = None
@@ -340,7 +340,7 @@ class Session:
         self.stats["decodes"] += 1
         self.stats["decode_s"] += time.time() - t
         off = start / RATE
-        words = [(off + a, off + b, w) for a, b, w in res.get("words") or []]
+        words = trim_blatant_loop([(off + a, off + b, w) for a, b, w in res.get("words") or []])
         if not self.language and (res.get("prob") or 0) >= 0.8 and end - start >= 2 * RATE:
             self.language = res.get("language")
         with self.cv:

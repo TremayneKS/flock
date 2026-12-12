@@ -767,10 +767,16 @@
 
   async function commitModelSwitch(ep) {
     try {
-      if (S.chat) await api(`/api/chats/${S.chat}/meta`, { endpoint: ep.id });
-      await api('/api/config', { endpoint: ep.id });
-      S.cfg.endpoint = ep.id;
-      S.meta = { ...(S.meta || {}), endpoint: ep.id };
+      const chat = S.chat;
+      const isChild = !!S.meta?.sub_of;
+      const saved = chat ? await api(`/api/chats/${chat}/meta`, { endpoint: ep.id }) : null;
+      if (!isChild) {
+        await api('/api/config', { endpoint: ep.id });
+        S.cfg.endpoint = ep.id;
+      }
+      if (chat !== S.chat) return;
+      S.meta = { ...(S.meta || {}), ...saved?.meta, endpoint: ep.id };
+      if (isChild && S.meta.title) $('chatTitle').textContent = S.meta.title;
       noteModelPick(ep.id);
       KCH.paintModel();
       KCH.paintReason();
@@ -960,25 +966,35 @@
           ? "These are this subagent chat's own subagents. The main chat's ones stay with the main chat; go Back to see them."
           : "Each subagent is an embedded chat with this chat's context (auto-sized for its model + ParentContext search). Chat directly while the main chat works, or report findings back."));
 
-        if (chatSubs.length) {
-          body.appendChild(el('div', 'm-sh-grp', `In this chat (${chatSubs.length})`));
+        const threads = el('div', 'm-sub-threads');
+        body.appendChild(threads);
+        const renderThreads = () => {
+          threads.replaceChildren();
+          if (!chatSubs.length) return;
+          threads.appendChild(el('div', 'm-sh-grp', `In this chat (${chatSubs.length})`));
           for (const c of chatSubs) {
             const stCls = c.busy ? 'run' : c.status;
             const stLbl = c.busy ? ('Working' + (KCH.actAgo?.(c.id) ? ' · ' + KCH.actAgo(c.id) : ''))
               : (c.status === 'done' ? 'Done' : c.status === 'failed' ? 'Failed' : 'Ready');
             const card = el('div', 'm-sub-card m-sub-thread');
+            if (c.nest_level) {
+              card.style.marginInlineStart = Math.min(c.nest_level, 3) * 12 + 'px';
+              card.style.width = 'auto';
+            }
             card.setAttribute('role', 'button');
             card.tabIndex = 0;
             card.innerHTML = `<div class="m-sub-top"><span class="sub-dot ${stCls}"></span>` +
-              `<div class="m-sub-info"><b>${esc(c.name)}</b><small>${esc(c.model_name)}</small></div>` +
+              `<div class="m-sub-info"><b>${c.nest_level ? '↳ ' : ''}${esc(c.name)}</b><small>${esc(c.model_name)}${c.parent_name ? ' · under ' + esc(c.parent_name) : ''}</small></div>` +
               `<span class="st-pill ${c.busy ? 'ready' : ''}">${esc(stLbl)}</span>` +
               '<span class="m-sub-go">Open ›</span></div>' +
               (c.last_preview || c.description ? `<div class="m-sub-inst">${esc(c.last_preview || c.description)}</div>` : '');
             card.onclick = () => { closeSheet(); KCH.openChat(c.id); };
             card.onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); closeSheet(); KCH.openChat(c.id); } };
-            body.appendChild(card);
+            threads.appendChild(card);
           }
-        }
+        };
+        renderThreads();
+        updateThreads = renderThreads;
 
         if (list.length) {
           body.appendChild(el('div', 'm-sh-grp', `Saved subagents (${list.length})`));
@@ -1061,17 +1077,25 @@
           body.appendChild(form);
         }
       };
+      let updateThreads;
+      let liveVersion = 0;
       render();
+      KCH.onSubChip = () => {
+        if (sheetGen !== myGen || !sheetOpen() || targetParent !== S.chat) return;
+        liveVersion++;
+        chatSubs = [...(S.embeddedSubs || [])];
+        updateThreads();
+      };
       if (targetParent) {
         api(`/api/chats/${encodeURIComponent(targetParent)}/subagents`).then((r) => {
-          chatSubs = r.subagents || [];
-          if (sheetOpen() && sheetGen === myGen && bodyRef?.isConnected) {
-            render();
-            syncPills();
+          if (!liveVersion && sheetOpen() && sheetGen === myGen && bodyRef?.isConnected && targetParent === S.chat) {
+            chatSubs = r.subagents || [];
+            S.embeddedSubs = [...chatSubs];
+            updateThreads();
           }
         }).catch(() => {});
       }
-    });
+    }, () => { KCH.onSubChip = null; });
     myGen = sheetGen;
     onSheetStatuses = () => { if (sheetOpen() && sheetGen === myGen) syncPills(); };
     refreshStatuses(false).finally(() => {
@@ -1159,6 +1183,20 @@
   };
 
   /* ---------------------------------------------------------------- Responsive narrow-window layout */
+  KCH.openAttachmentSheet = (referenceFile) => {
+    openSheet('Add to message', (body) => {
+      for (const [title, detail, action] of [
+        ['Add photos', 'Choose images from this device', () => $('photoPicker').click()],
+        ['Reference a file', 'Search the project on your computer', referenceFile]
+      ]) {
+        const row = el('button', 'm-sh-row');
+        row.type = 'button';
+        row.innerHTML = `<span class="txt"><b>${title}</b><small>${detail}</small></span>`;
+        row.onclick = () => { closeSheet(); action(); };
+        body.appendChild(row);
+      }
+    });
+  };
   function apply() {
     document.body.classList.toggle('phone', NARROW_WIN.matches);
     const ab = $('attachBtn');
@@ -1168,14 +1206,14 @@
         const node = $(id);
         if (node && node.parentNode !== extras) { home[id] = [node.parentNode, node.nextSibling]; extras.appendChild(node); }
       }
-      if (ab) { ab.innerHTML = ICONS.plus; ab.title = 'Reference a file'; }
+      if (ab) { ab.innerHTML = ICONS.plus; ab.title = 'Add photos or reference a file'; }
     } else {
       for (const id of moved) {
         const node = $(id), h = home[id];
         if (node && h && node.parentNode === extras) h[0].insertBefore(node, h[1] && h[1].parentNode === h[0] ? h[1] : null);
       }
       extras.remove();
-      if (ab) { ab.innerHTML = ICONS.clip; ab.title = 'Reference a file (or drag one in)'; }
+      if (ab) { ab.innerHTML = ICONS.clip; ab.title = navigator.maxTouchPoints ? 'Add photos or reference a file' : 'Reference a file (or drag one in)'; }
     }
     KCH.applyLayout();
     KCH.autoSize?.();

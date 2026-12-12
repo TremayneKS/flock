@@ -56,8 +56,11 @@
 .kv-doc img, .nb-md img, .nb-html img { max-width: 100%; height: auto; border-radius: 4px; }
 .kv-doc pre:not(.kv-front) { margin: 0 0 12px; padding: 10px 12px; border-radius: 7px; background: var(--code-bg); overflow: auto; font: 12.5px/1.6 var(--mono); }
 .kv-doc pre code { padding: 0; background: none; font-size: inherit; }
-.kv-doc table { display: table; }
-.kv-doc td, .kv-doc th { padding: 5px 10px; border: 1px solid var(--line); }
+.kv-doc table { display: table; border-collapse: collapse; width: 100%; margin: 10px 0 14px; }
+.kv-doc td, .kv-doc th { padding: 6px 10px; border: 1px solid var(--line); vertical-align: top; }
+.kv-doc td > p, .kv-doc th > p { margin: 0.18em 0; }
+.kv-doc td > p:first-child, .kv-doc th > p:first-child { margin-top: 0; }
+.kv-doc td > p:last-child, .kv-doc th > p:last-child { margin-bottom: 0; }
 .kv-check { display: inline-grid; place-items: center; width: 14px; height: 14px; margin-right: 7px; border-radius: 3px; box-shadow: inset 0 0 0 1.5px var(--line-2); font-size: 11px; line-height: 1; vertical-align: -2px; }
 .kv-check.on { background: var(--accent); box-shadow: none; color: var(--accent-ink); }
 .prose li:has(> .kv-check) { list-style: none; margin-left: -18px; }
@@ -203,9 +206,17 @@
 .kv-btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .kv-btn.primary:hover { filter: brightness(1.06); }
 .kv-btn:disabled { opacity: .42; pointer-events: none; }
-.kv-doc.editing { outline: 2px solid var(--accent); outline-offset: 2px; cursor: text; }
-.kv-doc.editing:focus { outline: 2px solid var(--accent); }
+.kv-doc.editing { cursor: text; box-shadow: 0 0 0 1px var(--line-2), 0 4px 18px rgba(0, 0, 0, .12); transition: box-shadow .15s; }
+.kv-doc.editing:focus { outline: none; box-shadow: 0 0 0 1.5px var(--accent-line, var(--accent)), 0 4px 20px rgba(0, 0, 0, .14); }
 .kv-md-body:focus { outline: none; }
+.kv-docbar { background: var(--surface); gap: 3px; padding: 5px 8px; }
+@media (max-width: 680px) {
+  .kv-page { margin: 8px; padding: 18px 16px 32px; border-radius: 5px; }
+  .kv-docbar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .kv-docbar::-webkit-scrollbar { display: none; }
+  .kv-docbar .kv-grp { flex-wrap: nowrap; }
+  .kv-docbar > *, .kv-docbar .kv-grp > * { flex: none; }
+}
 
 /* compact colour pickers */
 .kv-color-wrap { position: relative; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; height: 24px; min-width: 26px; padding: 0 5px; border-radius: 5px; color: var(--ink-2); font-size: 11.5px; cursor: pointer; user-select: none; }

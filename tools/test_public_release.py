@@ -394,6 +394,8 @@ class PublicReleaseE2E(unittest.TestCase):
             "github-releases.githubusercontent.com", "api.openalex.org", "www.ebi.ac.uk",
             "eutils.ncbi.nlm.nih.gov", "europepmc.org", "pubmed.ncbi.nlm.nih.gov",
             "pmc.ncbi.nlm.nih.gov", "doi.org", "claude.com", "example.org",
+            # Settings > Phone (harness/phone.py): links the user opens (install, admin DNS/machines), never fetched
+            "tailscale.com", "login.tailscale.com",
         }
         url_rx = _re.compile(r"https?://([A-Za-z0-9.-]+)")
         for rel_dir in ("harness", "web", "meetings"):

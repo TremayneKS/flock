@@ -128,6 +128,7 @@ file referenced in a local `profile.json`.
 | Port | `8780` (previews on `8781`) | `FLOCK_PORT` (or `KCH_PORT`) |
 | The Bash tool's shell | Git Bash on Windows, `bash` elsewhere | `FLOCK_BASH` (or `KCH_BASH`) |
 | Claude Code / Codex / Antigravity CLI | found on PATH | `FLOCK_CLAUDE` / `FLOCK_CODEX` / `FLOCK_AGY` (or `KCH_*`) |
+| Tailscale CLI (Settings > Phone) | found on PATH or in its installer's folder | `FLOCK_TAILSCALE` (or `KCH_TAILSCALE`), or `"tailscale"` in the profile |
 
 Inside `FLOCK_HOME` (legacy `KCH_HOME` / `RAVEN_HOME` also work): `config.json` (what you changed in the app, only the differences from the defaults), `keys/`,
 `chats/<id>/` (`messages.jsonl`, `notes.md`, `log.md`), `logs/`, `workspace/` (default home for new projects),
@@ -136,6 +137,44 @@ Inside `FLOCK_HOME` (legacy `KCH_HOME` / `RAVEN_HOME` also work): `config.json` 
 **Nothing personal lives in the repository.** Anything specific to one machine (a model server to start, keys kept
 elsewhere, extra paths, folders to fence off, a few lines about you for the system prompt) goes in a hand-written
 `profile.json` outside it. [examples/profile.example.json](examples/profile.example.json) explains every field.
+
+## On your phone (Settings > Phone)
+
+Use Flock from your phone's browser, privately, over [Tailscale](https://tailscale.com). The work still runs on your
+computer, and Flock keeps listening on `127.0.0.1` only.
+
+1. Install Tailscale on the computer and on the phone, and sign in to **the same account** on both.
+2. On the computer: **Settings > Phone > Turn on**. Flock finds Tailscale, this computer's private `*.ts.net` name and
+   your login by itself, then adds one Tailscale Serve route, `https://<computer>.<tailnet>.ts.net[:port]/` to
+   `http://127.0.0.1:8780`. It uses port 443, or the next free one (8443, 10000, ...) if you already serve something
+   there; your other routes are never changed. Nothing to edit by hand.
+3. On the phone: scan the QR code or open the address shown (Copy button). Optional: browser menu > **Add to Home
+   screen**.
+
+Use **+ > Add photos** to attach one or more JPEG, PNG, WebP, GIF or BMP images (up to 15 MB each).
+Choose **Reference a file** to search the project on the computer instead. Check the thumbnails before sending.
+Uploads are stored in the chat folder on the PC. Removing a thumbnail from the draft does not erase the uploaded file.
+
+Tap the microphone to dictate. In Automatic mode, Flock requests on-device speech on supported phones. Otherwise
+the text box opens and you can tap the microphone on your keyboard. Keyboard dictation uses your device's settings.
+If you explicitly choose browser speech recognition in **Settings > General**, the browser may send audio to its provider.
+Use **Off** to hide Flock's mic. Review the text and tap Send.
+
+Tap the model name, choose **Subagents**, then open a conversation. The list includes nested conversations
+under their parents, with active branches first. You can send a photo directly to a subagent and change its
+model for the next message without changing the parent chat. Reloading the same tab restores the open chat,
+including a subagent. Flock keeps up to 40 drafts per browser for up to 14 days, including unsent text and
+attachment paths. Use a trusted browser. Project previews on the separate loopback port stay on the desktop.
+
+Only your own Tailscale login gets in. Anyone else on your tailnet, a tagged device, another website, or the public
+internet gets "not shared with you", and Settings > Phone shows the last refused attempt and why. Funnel (public
+access) is never used. **Turn off** stops the phone at once and removes only Flock's own route. The page names the fix
+for each problem: Tailscale not installed, disconnected or signed out, MagicDNS or HTTPS certificates off (it shows
+Tailscale's approval link), no free port, the account or route changed. Phone setup works only in the window on the
+computer itself, never from the phone. The computer must stay on and awake with Tailscale connected and Flock running.
+
+A `"remote"` block in `profile.json` (`{"hosts": [...], "tailscale_logins": [...]}`) still works for other setups.
+Its logins apply only to its own hosts, and Settings > Phone's login only to its own host.
 
 ## Updating
 
@@ -156,6 +195,8 @@ new version on the same port; running turns and model servers carry on across th
 - The app listens on `127.0.0.1` only. Every request's Host and Origin are checked and every change needs a custom
   header (`X-Flock-App: 1` (legacy `X-KC-App: 1` also accepted)), so a web page open in your browser cannot drive it. Project previews are served from a second
   port so a previewed page cannot reach the app's API either.
+- Phone access (Settings > Phone) is off until you turn it on. Requests through it must come over Tailscale Serve from
+  your own Tailscale login. A request that came through any proxy but claims to be `127.0.0.1` is refused.
 - **The agent runs commands as you, with your permissions. There is no sandbox.** Use it on projects you are happy for
   it to change, and keep backups (git). The tools refuse to read common credential stores (SSH keys, cloud CLI
   credentials, browser password stores, `.netrc`, the app's own `keys/`, ...; add your own with `deny_extra`), which

@@ -428,8 +428,8 @@ def _follow(run, chat, ep, emit, level, proc, out_f, err_f, pos, first, resume=N
             except Exception:                        # this loop is the only way a waiting message gets in: it never dies
                 import traceback
                 try:
-                    (config.LOGS / "errors.log").open("a", encoding="utf-8").write(
-                        time.strftime("%F %T ") + "steering loop: " + traceback.format_exc() + "\n")
+                    with (config.LOGS / "errors.log").open("a", encoding="utf-8") as log:
+                        log.write(time.strftime("%F %T ") + "steering loop: " + traceback.format_exc() + "\n")
                 except OSError:
                     pass
 
@@ -627,8 +627,10 @@ def _follow(run, chat, ep, emit, level, proc, out_f, err_f, pos, first, resume=N
             t0 = time.time()
         elif typ == "user":
             m = ev.get("message") or {}
+            had_result = False
             for blk in m.get("content") or [] if isinstance(m.get("content"), list) else []:
                 if blk.get("type") == "tool_result":
+                    had_result = True
                     content = blk.get("content")
                     if isinstance(content, list):
                         content = "\n".join(x.get("text", "") for x in content if isinstance(x, dict))
@@ -639,11 +641,12 @@ def _follow(run, chat, ep, emit, level, proc, out_f, err_f, pos, first, resume=N
                     tm = add({"role": "tool", "tool_call_id": blk.get("tool_use_id"), "name": names.get(blk.get("tool_use_id"), "tool"),
                                       "content": str(content or ""), "ok": not blk.get("is_error")})
                     emit(cid, {"type": "message", "message": tm})
-            if agent.hard_queue(run) and not run.cancel.is_set() and not running and not feed["interrupted"]:
+            waiting = agent.hard_queue(run) or (had_result and agent.has_subagent_report(run))
+            if waiting and not run.cancel.is_set() and not running and not feed["interrupted"]:
                 # Every call of the step came back and the user is waiting: stop the step Claude just began and give
                 # it the message as a turn of its own. Written into the running turn instead, Claude Code folds it
                 # into the tool result, and models take it for text from the tool, not the user (Haiku ignored one).
-                # (A subagent's late report is not the user waiting: it goes in when the turn ends.)
+                # A completed report can also enter now, after the last tool result in the batch.
                 interrupt()
         elif typ == "system":
             if ev.get("subtype") == "task_started" and ev.get("task_id"):

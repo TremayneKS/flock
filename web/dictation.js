@@ -20,7 +20,9 @@
     const f = KCH.S.cfg?.features || {};
     const want = f.dictation_engine || '';
     if (want === 'off') return '';
-    if (want === 'browser') return SR ? 'browser' : '';
+    const mobile = navigator.maxTouchPoints > 0 || window.matchMedia('(max-width: 600px)').matches;
+    if (want === 'browser') return SR ? 'browser' : (mobile ? 'keyboard' : '');
+    if (mobile && !want) return SR && 'processLocally' in SR.prototype ? 'device' : 'keyboard';
     return f.dictation ? 'whisper' : '';
   }
 
@@ -33,9 +35,8 @@
   function beginSpan() {
     const v = input.value;
     const s = input.selectionStart ?? v.length, e = input.selectionEnd ?? v.length;
-    input.value = v.slice(0, s) + v.slice(e);                // dictation replaces a selection, like typing would
-    input.setSelectionRange(s, s);
-    Object.assign(span, { start: s, shown: '', tentAt: -1, tentLen: 0, skipWords: 0, detached: false });
+    // Do not remove a selection until speech actually produces text.
+    Object.assign(span, { start: s, shown: v.slice(s, e), waiting: true, tentAt: -1, tentLen: 0, skipWords: 0, detached: false });
   }
 
   function locate() {
@@ -50,6 +51,14 @@
 
   // put settled + tentative text in the composer in place of what dictation put there last time
   function place(settled, tentative, final = false) {
+    if (span.waiting) {
+      if (!settled.trim() && !tentative.trim()) return;
+      if (input.value.substr(span.start, span.shown.length) !== span.shown) {
+        span.start = input.selectionStart ?? input.value.length;
+        span.shown = '';
+      }
+      span.waiting = false;
+    }
     let at = locate();
     if (at < 0) {                    // the user edited inside the dictated words: those are theirs now; carry on at the caret
       span.skipWords += words(span.shown).length - (span.tentLen ? words(input.value.substr(span.tentAt, span.tentLen)).length : 0);
@@ -114,7 +123,9 @@
     btn.title = D.active ? 'Stop dictation (Ctrl+Shift+Space)' : title();
   }
   function title() {
-    return engine() === 'browser' ? "Speak (the browser's speech recognition: your audio goes to Google's servers) · Ctrl+Shift+Space"
+    if (engine() === 'keyboard') return 'Use the microphone on your keyboard';
+    if (engine() === 'device') return 'Dictate on this device';
+    return engine() === 'browser' ? 'Speak (audio may go to your browser provider) · Ctrl+Shift+Space'
       : 'Speak (Whisper on this computer) · Ctrl+Shift+Space';
   }
 
@@ -221,12 +232,14 @@
 
   // the accurate pass: replace the dictated words with it if they are still exactly as placed (and not sent)
   async function polish(sid, st) {
+    const chat = KCH.S.chat;
     const placed = span.shown, at = span.start;
     D.polishing = true;
     try {
       for (let i = 0; i < 40 && !['done', 'error'].includes(st.phase); i++) st = await api(`/api/dictation/${sid}/poll?rev=${st.rev}`, {});
     } catch { st = null; }
     D.polishing = false;
+    if (chat !== KCH.S.chat || D.active) return;
     say('', '');
     if (!st || st.phase !== 'done' || span.detached || D.active) return;
     if (input.value.substr(at, placed.length) !== placed || span.start !== at) return;
@@ -244,13 +257,28 @@
   }
 
   /* ---------------------------------------------------------------- the browser's speech recognition */
+  function keyboardHint() {
+    input.focus();
+    toast('Tap the microphone on your keyboard to dictate, or type your message.', 5500);
+  }
   function startBrowser() {
     const rec = new SR();
+    const local = D.kind === 'device';
+    if (local) {
+      try { rec.processLocally = true; } catch { keyboardHint(); return false; }
+      if (rec.processLocally !== true) { keyboardHint(); return false; }
+    }
+    const listening = local ? 'Listening on this device. Tap the mic to stop.' : 'Listening (browser speech recognition). Tap the mic to stop.';
     rec.continuous = true;
     rec.interimResults = true;
     rec.lang = navigator.language || 'en-GB';
     D.base = '';
+    D.lastFin = '';
+    D.recFailed = false;
+    D.recEnded = null;
+    D.rec = rec;
     rec.onresult = (e) => {
+      if (D.rec !== rec) return;
       let fin = '', tent = '';
       for (let i = 0; i < e.results.length; i++) {
         const t = e.results[i][0].transcript;
@@ -258,26 +286,47 @@
       }
       D.lastFin = fin.trim();
       place((D.base + ' ' + fin).trim(), tent.trim());
-      say("Listening (browser speech recognition). Ctrl+Shift+Space stops", 'live');
+      say(listening, 'live');
     };
     rec.onerror = (e) => {
-      if (e.error === 'no-speech' || e.error === 'aborted') return;
-      toast(e.error === 'not-allowed' ? 'Microphone access is blocked for this app' : e.error === 'network'
-        ? "The browser's speech recognition needs the internet" : 'Speech recognition: ' + e.error, 6000);
+      if (D.rec !== rec || D.stopping) return;
+      const err = e.error || '';
+      // Silence: the server-side recogniser just ends its session and onend starts it again, as before.
+      if (!local && err === 'no-speech') return;
+      if (err === 'aborted') { /* ended by the system (the page went to the background): nothing to report */ }
+      else if (err === 'no-speech') toast("Didn't catch anything. Tap the mic to try again.", 4000);
+      else if (err === 'not-allowed' || err === 'service-not-allowed') {
+        toast('Microphone access is blocked for this app' + (local ? '. You can use the microphone on your keyboard instead.' : ''), 6000);
+        if (local) input.focus();
+      } else if (local) keyboardHint();
+      else toast(err === 'network' ? "The browser's speech recognition needs the internet" : 'Speech recognition: ' + err, 6000);
       D.recFailed = true;
+      finishRecognition();
     };
+    function finishRecognition() {
+      if (D.rec !== rec) return;
+      D.rec = null;
+      D.active = false;
+      ghost.hidden = true;
+      paintBtn();
+      say('');
+    }
     rec.onend = () => {
-      if (D.active && !D.stopping && !D.recFailed) {             // Chrome ends a session after a silence: carry on
+      if (D.rec !== rec) return;
+      if (!local && D.active && !D.stopping && !D.recFailed) {
         D.base = (D.base + ' ' + (D.lastFin || '')).trim();
         D.lastFin = '';
         try { rec.start(); return; } catch { /* fall through */ }
       }
-      D.recEnded?.();
+      if (D.stopping) D.recEnded?.();
+      else finishRecognition();
     };
-    try { rec.start(); } catch (e) { toast('Speech recognition: ' + e.message); return false; }
-    D.rec = rec;
-    D.recFailed = false;
-    say("Listening (browser speech recognition). Ctrl+Shift+Space stops", 'live');
+    try { rec.start(); } catch (e) {
+      D.rec = null;
+      if (local) keyboardHint(); else toast('Speech recognition: ' + e.message);
+      return false;
+    }
+    say(listening, 'live');
     return true;
   }
   async function stopBrowser() {
@@ -292,6 +341,7 @@
     if (D.active) return;
     const kind = engine();
     if (!kind) return toast('Dictation is off (Settings > General)');
+    if (kind === 'keyboard') return keyboardHint();
     Object.assign(D, { active: true, stopping: false, kind, errShown: false, finished: null, sid: '', loading: kind === 'whisper' });
     beginSpan();
     input.focus();
@@ -318,7 +368,7 @@
         paintBtn();
         if (!D.polishing) say('', '');
         const end = span.start + span.shown.replace(/\s+$/, '').length;
-        if (!span.detached && input.value.substr(span.start, span.shown.length) === span.shown) { input.focus(); input.setSelectionRange(end, end); }
+        if (!span.waiting && !span.detached && input.value.substr(span.start, span.shown.length) === span.shown) { input.focus(); input.setSelectionRange(end, end); }
         D.sid = '';
       }
     })();
@@ -343,6 +393,11 @@
       stop();
     }
   }, true);
+  // The phone locked or another app came to the front: stop listening (never record in the background), keep the words
+  // already placed, and leave the composer ready to tap the mic again on return.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && D.active && !D.stopping) stop().catch(() => {});
+  });
   window.addEventListener('pagehide', () => {
     if (D.sid) fetch(`/api/dictation/${D.sid}/cancel`, { method: 'POST', keepalive: true, headers: { 'X-KC-App': '1' } }).catch(() => {});
   });
@@ -355,8 +410,9 @@
     engine, start, stop, onSend, title,
     active: () => D.active,
     async stopThenSend() {
+      const chat = KCH.S.chat;
       await stop();
-      KCH.send({ fromDictation: true });
+      if (KCH.S.chat === chat) KCH.send({ fromDictation: true });
     },
   };
 })();

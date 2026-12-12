@@ -25,3 +25,7 @@ line(d, [(16.5, 22), (24, 22)], "#f3f2ef", 2.6)
 sizes = [16, 24, 32, 48, 64, 128, 256]
 img.resize((256, 256), Image.LANCZOS).save(OUT, sizes=[(s, s) for s in sizes])
 print("wrote", OUT)
+for size in (192, 512):
+    icon = OUT.with_name(f"flock-{size}.png")
+    img.resize((size, size), Image.LANCZOS).save(icon)
+    print("wrote", icon)

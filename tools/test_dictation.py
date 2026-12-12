@@ -14,7 +14,16 @@ sys.path.insert(0, str(ROOT))
 import os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testhome  # noqa: F401,E402  (first: a data folder of its own, never the live app's)
-from harness.stream_policy import RATE, Region, Stream, accept_polish, seam  # noqa: E402
+from harness.stream_policy import RATE, Region, Stream, accept_polish, seam, trim_blatant_loop  # noqa: E402
+
+
+class Repetition(unittest.TestCase):
+    def test_loop_and_emphasis(self):
+        voice = [(i, i + 1, w) for i, w in enumerate(' very very good'.split())]
+        self.assertEqual(trim_blatant_loop(voice), voice)
+        repeated = [(i, i + 1, w) for i, w in enumerate([' go', ' back'] * 5 + [' now'])]
+        self.assertEqual(trim_blatant_loop(repeated), repeated[:2] + repeated[-1:])
+        self.assertEqual(len(trim_blatant_loop([(0, 0, ' yes')] * 7)), 2)
 
 
 def W(*items):

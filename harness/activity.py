@@ -92,7 +92,7 @@ def tail_text(path, max_bytes=16384):
 
 
 def active_steps(cid):
-    """All currently running steps for a chat, oldest first, with the end of their output (the Terminal tab)."""
+    """All currently running steps for a chat, oldest first, with optional live output tails."""
     with _lock:
         items = list((_act.get(cid) or {}).items())
     items.sort(key=lambda kv: kv[1]["since"])
@@ -116,14 +116,17 @@ def active_steps(cid):
 
 
 def now(cid):
-    """What the page shows for a working chat: the step running longest, or None when no step is running."""
+    """What the page shows for a working chat: the foreground step running longest (always preferred over bg=True),
+    or the oldest background step when only bg=True steps exist, or None when no step is running."""
     with _lock:
         steps = list((_act.get(cid) or {}).values())
     if not steps:
         return None
-    s = min(steps, key=lambda x: x["since"])
+    fg = [x for x in steps if not x.get("bg")]
+    pool = fg if fg else steps
+    s = min(pool, key=lambda x: x["since"])
     out = {"what": s["what"], "since": s["since"], "n": len(steps)}
-    if all(x.get("bg") for x in steps):
+    if not fg:
         out["bg"] = True                   # only background work: the chat itself may be free
     if s.get("until"):
         out["until"] = s["until"]

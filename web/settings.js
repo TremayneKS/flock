@@ -10,7 +10,9 @@
   function pages() {
     const p = [['connections', 'Connections']];
     if (S.cfg?.features?.runtime) p.push(['runtime', S.runtime?.label || 'Model server']);
-    return p.concat([['tools', 'Tools'], ['import', 'Import'], ['updates', 'Updates'], ['general', 'General']]);
+    p.push(['tools', 'Tools'], ['import', 'Import'], ['updates', 'Updates']);
+    if (DESKTOP) p.push(['phone', 'Phone']);        // set up on the computer only, never from the phone it serves
+    return p.concat([['general', 'General']]);
   }
 
   function open(page = 'connections', adding = false) {
@@ -32,7 +34,7 @@
     dlg.querySelectorAll('nav [data-p]').forEach((b) => b.classList.toggle('on', b.dataset.p === p));
     const body = $('setBody');
     body.innerHTML = '';
-    ({ connections, runtime, tools, import: imports, updates, general })[p](body);
+    ({ connections, runtime, tools, import: imports, updates, phone, general })[p](body);
   }
 
   async function refreshCfg() {
@@ -523,6 +525,72 @@
     });
   }
 
+  /* ---- phone: this app on the user's own phone through Tailscale Serve (harness/phone.py) */
+  const DESKTOP = ['127.0.0.1', 'localhost'].includes(location.hostname);
+  const PHONE_DOT = { ready: 'ok', off: '', funnel: 'bad', error: 'bad', missing: 'bad', collision: 'bad' };
+  const PHONE_HEAD = { ready: 'On', off: 'Off', missing: 'Tailscale not installed', stopped: 'Tailscale disconnected',
+    signed_out: 'Tailscale signed out', needs_approval: 'Waiting for approval', tagged: 'Tagged device', no_dns: 'MagicDNS off',
+    needs_https: 'HTTPS needs approval', collision: 'No free port', funnel: 'Funnel is on', moved: 'Name changed',
+    account: 'Account changed', route_gone: 'Route missing', profile: 'Blocked by profile.json', error: 'Problem' };
+  async function phone(body, given) {
+    if (!DESKTOP) { body.innerHTML = '<h3>Phone</h3><p class="muted">Phone access is set up on the computer itself.</p>'; return; }
+    body.innerHTML = '<h3>Phone</h3><p class="muted">Use Flock in your phone\'s browser, privately over Tailscale. The work still runs on this computer; Flock keeps listening only here, and only your own Tailscale account gets in. Never public: Funnel is never used.</p>';
+    const card = el('div', 'card phone-card');
+    card.innerHTML = '<div class="top"><span class="dot wait"></span><b>Checking Tailscale…</b></div>';
+    body.appendChild(card);
+    let r = given;
+    if (!r) {
+      try { r = await api('/api/phone'); } catch (e) { r = { state: 'error', detail: e.message, fix: '' }; }
+    }
+    if (!card.isConnected) return;
+    const busy = (txt) => { card.querySelectorAll('button').forEach((b) => { b.disabled = true; }); const w = card.querySelector('[data-busy]'); if (w) { w.hidden = false; w.textContent = txt; } };
+    const act = async (path, txt) => {
+      busy(txt);
+      let res;
+      try { res = await api(path, {}); } catch (e) { res = { state: 'error', detail: e.message }; }
+      if (!body.isConnected) return;
+      if (res.kept) toast(res.kept, 7000);
+      else if (path.endsWith('/off')) toast(res.removed ? 'Phone access off. Its Tailscale route was removed.' : 'Phone access off.');
+      else if (res.state === 'ready') toast('Phone access on');
+      body.innerHTML = '';
+      phone(body, res);
+    };
+    const on = r.on && !['missing', 'stopped', 'signed_out', 'needs_approval', 'tagged', 'no_dns'].includes(r.state);
+    const canOn = !r.on ? !['missing', 'stopped', 'signed_out', 'needs_approval', 'tagged', 'no_dns', 'error', 'collision'].includes(r.state)
+      : ['route_gone', 'moved', 'account', 'needs_https'].includes(r.state);
+    const dot = PHONE_DOT[r.state] ?? 'wait';
+    card.innerHTML = `<div class="top"><span class="dot ${dot}"></span><b>${esc(PHONE_HEAD[r.state] || r.state || 'Unknown')}</b><span class="spacer"></span>` +
+      '<button class="link" data-a="check">Check again</button>' +
+      (canOn ? `<button class="primary" data-a="on">${r.on ? 'Turn on again' : 'Turn on'}</button>` : '') +
+      (r.on ? '<button class="ghost" data-a="off">Turn off</button>' : '') + '</div>' +
+      `<div class="sub">${esc(r.detail || '')}</div>` +
+      (r.fix ? `<div class="sub phone-fix">${esc(r.fix)}</div>` : '') +
+      (r.link ? `<div class="sub"><a href="${esc(r.link)}" target="_blank" rel="noopener noreferrer">${esc(r.link)}</a></div>` : '') +
+      '<div class="sub" data-busy hidden></div>';
+    card.querySelector('[data-a="check"]').onclick = () => { busy('Checking…'); body.innerHTML = ''; phone(body); };
+    card.querySelector('[data-a="on"]')?.addEventListener('click', () => act('/api/phone/on', 'Turning on… Tailscale can take up to 20 seconds.'));
+    card.querySelector('[data-a="off"]')?.addEventListener('click', () => act('/api/phone/off', 'Turning off…'));
+    if (on && r.url) {
+      const box = el('div', 'phone-share');
+      box.innerHTML = (r.qr ? `<img class="phone-qr" alt="QR code for ${esc(r.url)}" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(r.qr)}">` : '') +
+        `<div class="phone-steps"><label>Your phone address</label><div class="phone-url"><code>${esc(r.url)}</code><button class="ghost" data-a="copy">Copy</button></div>` +
+        `<ol><li>On your phone, install Tailscale and sign in as <b>${esc(r.login)}</b> (the same account as this computer).</li>` +
+        '<li>Scan this code with the phone\'s camera, or type the address into its browser.</li>' +
+        '<li>Optional: in the browser menu, choose <b>Add to Home screen</b>.</li></ol>' +
+        '<p class="muted">Keep this computer awake, Tailscale connected and Flock running. Anyone else on your tailnet sees "not shared with you".</p></div>';
+      body.appendChild(box);
+      box.querySelector('[data-a="copy"]').onclick = async () => {
+        try { await navigator.clipboard.writeText(r.url); toast('Address copied'); } catch { toast('Copy failed: select the address and copy it'); }
+      };
+    }
+    if (r.refused) {
+      const when = new Date(r.refused.t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      body.appendChild(el('p', 'muted', `Last refused at ${esc(when)}: ${esc(r.refused.login || 'a device')} ${esc(r.refused.reason || '')}.`));
+    }
+    const route = r.on && r.host ? `https://${r.host}${+r.port === 443 ? '' : ':' + r.port}/` : (r.port_free && r.dns ? `https://${r.dns}${+r.port_free === 443 ? '' : ':' + r.port_free}/` : '');
+    if (route) body.appendChild(el('p', 'muted', `${r.on ? 'Route' : 'Turn on adds one route'}: ${esc(route)} → ${esc(r.target)} (Tailscale Serve, your tailnet only). Other Serve routes are left alone.`));
+  }
+
   /* ---- general */
   function general(body) {
     body.innerHTML = '<h3>General</h3>';
@@ -530,8 +598,8 @@
     f.innerHTML = `<label>Default model</label><select id="gEp">${S.cfg.endpoints.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select>` +
       `<label>Default thinking</label><select id="gR"><option value="fast">Fast (no thinking)</option><option value="think">Think</option><option value="deep">Deep</option></select>` +
       `<label>Compact at</label><select id="gC"><option value="0.7">70% of the window</option><option value="0.8">80%</option><option value="0.85">85%</option><option value="0.9">90%</option></select>` +
-      `<label>Mic button</label><select id="gD"><option value="">${S.cfg.features?.dictation ? 'Whisper on this computer' : 'Off (Whisper is not set up: python install.py --with-dictation)'}</option>` +
-      `<option value="browser">The browser's speech recognition (sends your audio to Google's servers)</option><option value="off">Off</option></select>`;
+      `<label>Mic button</label><select id="gD"><option value="">Automatic (phone dictation or keyboard, Whisper on desktop if installed)</option>` +
+      `<option value="browser">Browser speech recognition (audio may go to the browser provider)</option><option value="off">Off</option></select>`;
     body.appendChild(f);
     f.querySelector('#gEp').value = S.cfg.endpoint;
     f.querySelector('#gR').value = S.cfg.reasoning;

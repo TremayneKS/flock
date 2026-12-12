@@ -449,7 +449,7 @@ def chip_facts(ch):
         return st
 
 
-def chip_summary(child_id):
+def chip_summary(child_id, eps=None):
     """Compact live summary of one embedded subagent chat for its parent's strip and Subagents sheet."""
     from . import agent
     try:
@@ -459,7 +459,8 @@ def chip_summary(child_id):
         return None
     if not cm or cm.get("deleted") or not cm.get("sub_of"):
         return None
-    eps = {e["id"]: e for e in config.get().get("endpoints") or []}
+    if eps is None:
+        eps = {e["id"]: e for e in config.peek().get("endpoints") or []}
     ep_id = cm.get("endpoint") or ""
     ep = eps.get(ep_id) or {}
     ep_label = ep.get("name") or ep_id or "Model"
@@ -494,32 +495,48 @@ def chip_summary(child_id):
     }
 
 
-def children_of(parent_id):
-    """All embedded subagent chats belonging to parent_id (both model-spawned and user-spawned), newest/active first."""
+def _branch_label(item):
+    name = item.get("name")
+    if item.get("description") and (not name or name == item.get("model_name")):
+        return item["description"]
+    return name or item.get("id", "")
+
+
+def children_of(parent_id, recursive=True):
+    """Read the index once and keep each branch together, active branches first."""
     if not parent_id:
         return []
-    ids = []
-    seen = set()
-    for cid in (_load_index().get(parent_id) or []):
-        if cid not in seen:
+    idx = _load_index()
+    eps = {e["id"]: e for e in config.peek().get("endpoints") or []}
+    seen = {parent_id}
+
+    def walk(pid, parent_name, level):
+        try:
+            meta = store.Chat(pid).meta() or {}
+        except ValueError:
+            return []
+        if meta.get("deleted"):
+            return []
+        # Older model-created chats may be present only in the parent's metadata.
+        ids = list(idx.get(pid) or [])
+        ids.extend(r.get("id") for r in (meta.get("subagents") or {}).values() if isinstance(r, dict))
+        branches = []
+        for cid in ids:
+            if not isinstance(cid, str) or not cid or cid in seen:
+                continue
+            row = chip_summary(cid, eps)
+            if not row or row["parent"] != pid:
+                continue
             seen.add(cid)
-            ids.append(cid)
-    try:
-        pm = store.Chat(parent_id).meta() or {}
-        for rec in (pm.get("subagents") or {}).values():
-            cid = rec.get("id") if isinstance(rec, dict) else None
-            if cid and cid not in seen:
-                seen.add(cid)
-                ids.append(cid)
-    except ValueError:
-        pass
-    out = []
-    for cid in ids:
-        s = chip_summary(cid)
-        if s:
-            out.append(s)
-    out.sort(key=lambda x: (0 if x["busy"] else 1, -x["updated"]))
-    return out
+            row.update(parent_id=pid, parent_name=parent_name, nest_level=level)
+            branch = [row]
+            if recursive and level < 6:
+                branch.extend(walk(cid, _branch_label(row), level + 1))
+            branches.append(branch)
+        branches.sort(key=lambda b: (not any(r["busy"] for r in b), -max(r["updated"] for r in b)))
+        return [r for branch in branches for r in branch]
+
+    return walk(parent_id, "", 0)
 
 
 def notify_parent_chip(child_id, status=None):
@@ -535,8 +552,24 @@ def notify_parent_chip(child_id, status=None):
     if status:
         ch.update_meta(touch=False, sub_status=status)
     chip = chip_summary(child_id)
-    if chip:
-        agent.hub.publish({"type": "sub_chip", "chat": cm["sub_of"], "chip": chip})
+    if not chip:
+        return
+    parent = cm["sub_of"]
+    ancestor = parent
+    seen = {child_id}
+    label = ""
+    for level in range(7):
+        if not ancestor or ancestor in seen:
+            break
+        seen.add(ancestor)
+        payload = dict(chip, parent_id=parent, parent_name=label if level else "", nest_level=level)
+        agent.hub.publish({"type": "sub_chip", "chat": ancestor, "chip": payload})
+        up = chip_summary(ancestor)
+        if not up:
+            break
+        if not level:
+            label = _branch_label(up)
+        ancestor = up["parent"]
 
 
 def spawn_chat(parent_id, model=None, preset_id=None, name="", instructions="", prompt="", fork_context=True, effort=""):

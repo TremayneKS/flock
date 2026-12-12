@@ -132,13 +132,15 @@ def _text_blocks(page, fonts):
             em = max(s["size"] for s in lines[i]["spans"])
             for j in range(i + 1, len(lines)):
                 c = lines[j]["bbox"]
+                em_j = max(s["size"] for s in lines[j]["spans"])
                 same_row = min(a[3], c[3]) - max(a[1], c[1]) > 0.5 * min(a[3] - a[1], c[3] - c[1])
                 hgap = max(a[0], c[0]) - min(a[2], c[2])
                 if same_row:
-                    join = hgap < em * 0.9
+                    join = hgap < min(em, em_j) * 0.9
                 else:
                     vgap = max(a[1], c[1]) - min(a[3], c[3])
-                    join = hgap < 0 and vgap < em * 1.1
+                    size_ratio = max(em, em_j) / max(0.1, min(em, em_j))
+                    join = hgap < 0 and vgap < min(em, em_j) * 1.1 and size_ratio <= 1.35
                 if join:
                     parent[find(j)] = find(i)
         groups = {}
@@ -441,7 +443,83 @@ def _res_subdict(doc, owner_xref, key):
     return ""
 
 
-def _filter_stream_special(doc, owner_xref, stream_bytes, keep_shades=True, keep_smasks=False, form_cache=None):
+_INLINE_BI_RE = re.compile(rb"(?:^|[\s\[\]()<>/{}%])BI(?=[\s/])(.*?)(?:[\s])ID(?=[\s])", re.S)
+_INLINE_W_RE = re.compile(rb"/(?:W|Width)\s+(\d+)")
+_INLINE_H_RE = re.compile(rb"/(?:H|Height)\s+(\d+)")
+
+
+def _inline_image_sizes(stream_bytes):
+    """Extract (width, height) pairs for any inline images (`BI ... ID ... EI`) in a PDF content stream."""
+    if not stream_bytes or b"BI" not in stream_bytes:
+        return set()
+    sizes = set()
+    for m in _INLINE_BI_RE.finditer(stream_bytes):
+        hdr = m.group(1)
+        mw = _INLINE_W_RE.search(hdr)
+        mh = _INLINE_H_RE.search(hdr)
+        if mw and mh:
+            try:
+                sizes.add((int(mw.group(1)), int(mh.group(1))))
+            except Exception:
+                pass
+    return sizes
+
+
+def _walk_page_xobject_images(page):
+    """Recursively walk /Resources/XObject through all Form XObjects (by xref, unlimited depth, cycle-safe).
+
+    PyMuPDF's page.get_images() can miss /Image XObjects inside deeply nested or same-named Form XObjects (such as
+    repeated /Fm1 or /fullpage wrappers), causing page.get_image_info(xrefs=True) to report xref=0. Walking only
+    /Resources/XObject finds every real page-content /Image XObject (and inline BI..EI images) without descending
+    into /ExtGState/SMask drop shadows or /Pattern tiling/shading patterns.
+    """
+    doc = page.parent
+    by_wh = {}
+    inline_sizes = set()
+    seen_forms = set()
+    seen_imgs = set()
+    try:
+        inline_sizes.update(_inline_image_sizes(page.read_contents()))
+    except Exception:
+        pass
+
+    def walk(owner_xref):
+        xo_txt = _res_subdict(doc, owner_xref, "XObject")
+        for _name, xnum in _XREF_PAIR_RE.findall(xo_txt):
+            try:
+                x = int(xnum)
+                tk, tv = doc.xref_get_key(x, "Subtype")
+            except Exception:
+                continue
+            if tk == "name" and tv == "/Image":
+                if x in seen_imgs:
+                    continue
+                seen_imgs.add(x)
+                try:
+                    wk, wv = doc.xref_get_key(x, "Width")
+                    hk, hv = doc.xref_get_key(x, "Height")
+                    if wk == "int" and hk == "int":
+                        by_wh.setdefault((int(wv), int(hv)), []).append(x)
+                except Exception:
+                    pass
+            elif tk == "name" and tv == "/Form":
+                if x in seen_forms:
+                    continue
+                seen_forms.add(x)
+                try:
+                    raw = doc.xref_stream(x)
+                    if raw and b"BI" in raw:
+                        inline_sizes.update(_inline_image_sizes(raw))
+                except Exception:
+                    pass
+                walk(x)
+
+    if doc is not None:
+        walk(page.xref)
+    return by_wh, inline_sizes
+
+
+def _filter_stream_special(doc, owner_xref, stream_bytes, keep_shades=True, keep_smasks=False, form_cache=None, init_smask=False):
     """Keep graphics state, clips, transforms, and only shading/Pattern and/or SMask-masked paints; turn solid paints into `n`."""
     form_cache = {} if form_cache is None else form_cache
     smask_on, smask_off = set(), set()
@@ -468,9 +546,16 @@ def _filter_stream_special(doc, owner_xref, stream_bytes, keep_shades=True, keep
         except Exception:
             pass
 
-    tokens = _PDF_TOK_RE.findall(stream_bytes or b"")
+    raw_bytes = stream_bytes or b""
+    if not form_xobjs:
+        if keep_shades and not keep_smasks and b"sh" not in raw_bytes and b"/Pattern" not in raw_bytes:
+            return b"", False
+        if keep_smasks and not keep_shades and not init_smask and not smask_on:
+            return b"", False
+
+    tokens = _PDF_TOK_RE.findall(raw_bytes)
     out, ops_buf = [], []
-    stack = [[False, False, False]]  # [fill_is_pattern, stroke_is_pattern, smask_on]
+    stack = [[False, False, bool(init_smask)]]  # [fill_is_pattern, stroke_is_pattern, smask_on]
     has_kept = False
 
     def is_op(tok):
@@ -520,20 +605,25 @@ def _filter_stream_special(doc, owner_xref, stream_bytes, keep_shades=True, keep
             nm = ops_buf[-1] if ops_buf else None
             if nm in form_xobjs:
                 fx = form_xobjs[nm]
-                if fx not in form_cache:
-                    form_cache[fx] = False  # cycle guard
+                child_sm = bool(keep_smasks and stack[-1][2])
+                ckey = (fx, child_sm)
+                if ckey not in form_cache:
+                    form_cache[ckey] = False  # cycle guard
                     try:
                         fraw = doc.xref_stream(fx)
                     except Exception:
                         fraw = b""
-                    ffilt, fkept = _filter_stream_special(doc, fx, fraw, keep_shades=keep_shades, keep_smasks=keep_smasks, form_cache=form_cache)
-                    form_cache[fx] = fkept
-                    if fkept:
+                    ffilt, fkept = _filter_stream_special(
+                        doc, fx, fraw, keep_shades=keep_shades, keep_smasks=keep_smasks,
+                        form_cache=form_cache, init_smask=child_sm,
+                    )
+                    form_cache[ckey] = fkept
+                    if fkept and not child_sm:
                         try:
                             doc.update_stream(fx, ffilt)
                         except Exception:
                             pass
-                if form_cache[fx]:
+                if form_cache[ckey]:
                     has_kept = True
                     out.extend(ops_buf); out.append(op)
             ops_buf = []
@@ -603,9 +693,12 @@ def decompose(page, fonts, ids, pno):
     diag = math.hypot(W, H)
     blocks = _text_blocks(page, fonts)
     try:
-        images_raw = [im for im in page.get_image_info(xrefs=True) if im["bbox"][2] - im["bbox"][0] > 1.5 and im["bbox"][3] - im["bbox"][1] > 1.5]
+        images_raw = [im for im in page.get_image_info(hashes=True, xrefs=True) if im["bbox"][2] - im["bbox"][0] > 1.5 and im["bbox"][3] - im["bbox"][1] > 1.5]
     except Exception:
-        images_raw = []
+        try:
+            images_raw = [im for im in page.get_image_info(xrefs=True) if im["bbox"][2] - im["bbox"][0] > 1.5 and im["bbox"][3] - im["bbox"][1] > 1.5]
+        except Exception:
+            images_raw = []
     try:
         log = page.get_bboxlog()
     except Exception:
@@ -678,14 +771,62 @@ def decompose(page, fonts, ids, pno):
             if sc and 4.0 < (sc[2] - sc[0]) < W * 0.98 and (sc[3] - sc[1]) > 4.0:
                 orphan_clips.append((old_seq, list(sc)))
 
-    # ---- separate xref images, soft-mask drop shadows (cs==1 virtual images matching a low-opacity fill), and gradients/shades
+    # ---- separate real images (including those inside nested Form XObjects and inline images),
+    #      soft-mask drop shadows (cs==1 virtual images matching a low-opacity fill), and gradients/shades
     virtual_imgs = [im for im in images_raw if not im.get("xref")]
     images = [im for im in images_raw if im.get("xref")]
+    xobj_by_wh, inline_sizes = ({}, set())
+    md5_cache = {}
+    fill_img_bbs = [bb for kind, bb in log if kind == "fill-image"]
+
+    def _matches_fill_image(bb):
+        return (not log) or any(all(abs(a - b) <= 2.0 for a, b in zip(bb, fbb)) for fbb in fill_img_bbs)
+
+    def _xref_md5(x):
+        if x not in md5_cache:
+            doc = page.parent
+            digs = set()
+            if doc is not None:
+                for fn in (doc.xref_stream, doc.xref_stream_raw):
+                    try:
+                        b = fn(x)
+                        if b:
+                            digs.add(hashlib.md5(b).digest())
+                    except Exception:
+                        pass
+            md5_cache[x] = digs
+        return md5_cache[x]
+
+    if virtual_imgs:
+        xobj_by_wh, inline_sizes = _walk_page_xobject_images(page)
+
     smask_bboxes = []
     shade_imgs = []
     smask_paths = set()
     for im in virtual_imgs:
         bb = list(im["bbox"])
+        wh = (int(im.get("width") or 0), int(im.get("height") or 0))
+        # 1. Real /Image XObjects inside nested Form XObjects (PyMuPDF's get_images can skip deeply nested or
+        #    same-named Form XObjects and report xref=0). Never matches ExtGState/SMask or Pattern resources.
+        cands = xobj_by_wh.get(wh) or []
+        if cands:
+            dig = im.get("digest")
+            matched_x = 0
+            if dig:
+                for cx in cands:
+                    if dig in _xref_md5(cx):
+                        matched_x = cx
+                        break
+            if matched_x:
+                images.append({**im, "xref": matched_x})
+                continue
+            if len(cands) == 1 and _matches_fill_image(bb):
+                images.append({**im, "xref": cands[0]})
+                continue
+            if _matches_fill_image(bb):
+                images.append({**im, "xref": 0})
+                continue
+        # 2. Soft-mask drop shadows (grayscale virtual image from ExtGState/SMask matching a low-opacity fill)
         matched = False
         if im.get("colorspace") == 1:
             for pi, p in enumerate(paths):
@@ -697,8 +838,14 @@ def decompose(page, fonts, ids, pno):
                     smask_bboxes.append(bb)
                     matched = True
                     break
-        if not matched:
-            shade_imgs.append(im)
+        if matched:
+            continue
+        # 3. Inline images (BI ... ID ... EI) inside the page or Form XObjects
+        if wh in inline_sizes and _matches_fill_image(bb):
+            images.append({**im, "xref": 0})
+            continue
+        # 4. Remaining virtual images are shadings / gradients / tiling patterns
+        shade_imgs.append(im)
     if smask_paths:
         paths = [p for pi, p in enumerate(paths) if pi not in smask_paths]
     # Also check bboxlog for fill-shade entries to assign accurate z-order to standalone shades
@@ -948,7 +1095,10 @@ def decompose(page, fonts, ids, pno):
                     "src": {"p": pno, "k": "shade", "i": si, "bbox": r4(r)},
                     "label": "gradient", "_name": "shade", "_z": sh["seq"]})
     for ii, im in enumerate(images):
-        bb = list(im["bbox"])
+        raw_bb = list(im["bbox"])
+        bb = [max(0.0, raw_bb[0]), max(0.0, raw_bb[1]), min(W, raw_bb[2]), min(H, raw_bb[3])]
+        if bb[2] - bb[0] <= 0.5 or bb[3] - bb[1] <= 0.5:
+            bb = raw_bb
         info["images"].append({"rect": r4(bb), "xref": im.get("xref") or 0, "in_region": im.get("region") is not None})
         if im.get("region") is not None:
             continue
@@ -1544,4 +1694,4 @@ def import_pdf(path, state_dir, fonts, eager=2):
             pg["lazy"] = True
             pg["els"] = []
         pages.append(pg)
-    return {"v": 1, "pv": 2, "kind": "pdf", "unit": "pt", "pages": pages}, base
+    return {"v": 1, "pv": 3, "kind": "pdf", "unit": "pt", "pages": pages}, base

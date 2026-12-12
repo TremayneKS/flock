@@ -2611,7 +2611,7 @@ function onEvent(ev) {
       const idx = (S.embeddedSubs || []).findIndex((x) => x.id === ev.chip.id);
       if (idx >= 0) S.embeddedSubs[idx] = ev.chip;
       else S.embeddedSubs.unshift(ev.chip);
-      S.embeddedSubs.sort((a, b) => (a.busy === b.busy ? (b.updated || 0) - (a.updated || 0) : a.busy ? -1 : 1));
+      S.embeddedSubs = sortSubagentBranches(S.embeddedSubs);
       paintSubChrome();
       KCH.onSubChip?.(ev.chip);
     }
@@ -2846,6 +2846,48 @@ function sayTrouble(list) {
 
 const PAGE = 80;                 // messages a chat opens with; earlier ones come as the user scrolls up
 let openSeq = 0;
+/* Unsent drafts (text + attached file paths) are kept per chat in this browser's storage, so switching chats, a reload,
+   or a phone browser dropping the tab in the background never loses them. draftOwner is the chat whose draft the
+   composer shows; nothing is written for any other chat. Old drafts are pruned (DRAFT_DAYS, DRAFT_MAX). */
+const DRAFT_DAYS = 14, DRAFT_MAX = 40;
+let draftOwner = null, draftTimer = null;
+function readDrafts() {
+  const d = LS.get('drafts', {});
+  return d && typeof d === 'object' && !Array.isArray(d) ? d : {};
+}
+function storeDraft(id, text, files) {
+  if (!id) return;
+  const all = readDrafts();
+  text = String(text || '');
+  files = Array.isArray(files) ? files.filter((f) => typeof f === 'string').slice(0, 40) : [];
+  if (text.trim() || files.length) all[id] = { text, files, t: Date.now() };
+  else delete all[id];
+  const cut = Date.now() - DRAFT_DAYS * 864e5;
+  const keep = Object.entries(all).filter(([, v]) => v && v.t > cut).sort((a, b) => b[1].t - a[1].t).slice(0, DRAFT_MAX);
+  LS.set('drafts', Object.fromEntries(keep));
+}
+function saveDraftNow() {
+  clearTimeout(draftTimer);
+  draftTimer = null;
+  if (draftOwner && draftOwner === S.chat) storeDraft(draftOwner, input.value, S.chips);
+}
+function saveDraftSoon() { if (!draftTimer) draftTimer = setTimeout(saveDraftNow, 300); }
+window.addEventListener('pagehide', saveDraftNow);
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveDraftNow(); });
+// Which chat this tab has open, embedded subagents included, so a reload comes back to it (this tab only; a new window
+// still opens the project's last top-level chat).
+function rememberOpen(id, meta) {
+  try {
+    if (meta.group_member_of) return;
+    sessionStorage.setItem('kch.openChat', JSON.stringify({ project: S.project, id }));
+  } catch { /* not remembered */ }
+}
+function rememberedOpen(project) {
+  try {
+    const v = JSON.parse(sessionStorage.getItem('kch.openChat') || 'null');
+    return v && v.project === project && typeof v.id === 'string' ? v.id : null;
+  } catch { return null; }
+}
 async function openChat(id, opts = {}) {
   if (!id) return newChat();
   const t0 = performance.now();
@@ -2854,10 +2896,7 @@ async function openChat(id, opts = {}) {
   const seq = ++openSeq;
   let loadMark = null;
   if (!sameChat) {
-    const known = (S.chats || []).find((c) => c.id === id)
-      || (S.embeddedSubs || []).find((c) => c.id === id)
-      || (S.parentInfo?.id === id ? S.parentInfo : null);
-    if (known?.title || known?.name) $('chatTitle').textContent = known.title || known.name;
+    // Keep the title paired with the active conversation until its replacement is ready.
     loadMark = setTimeout(() => { if (seq === openSeq) $('chatHead')?.classList.add('loading'); }, 80);
   }
   let r;
@@ -2870,7 +2909,26 @@ async function openChat(id, opts = {}) {
   if (seq !== openSeq) return;
   const tFetch = performance.now() - t0;
   const tRender0 = performance.now();
+  if (S.chat && S.chat !== id && window.KCD?.active()) {
+    await KCD.stop();
+    if (seq !== openSeq) return;
+  }
+  if (draftOwner !== id) {
+    clearTimeout(draftTimer);
+    draftTimer = null;
+    if (draftOwner && draftOwner === S.chat) storeDraft(draftOwner, input.value, S.chips);
+    const draft = readDrafts()[id];
+    const typedFirst = !draftOwner && (input.value.trim() || S.chips.length);   // typed while the page was starting
+    if (!typedFirst) {
+      input.value = draft?.text || '';
+      S.chips = Array.isArray(draft?.files) ? draft.files.slice() : [];
+    }
+    draftOwner = id;
+    autoSize();
+    paintChips();
+  }
   S.chat = id;
+  rememberOpen(id, r.meta);
   S.meta = r.meta;
   S.msgs = r.messages;
   S.subs = r.subagents || {};
@@ -2922,6 +2980,28 @@ function paintSub() {
 }
 
 /* ---------------------------------------------------------------- embedded subagent bar & thread strip */
+function sortSubagentBranches(rows) {
+  const byId = new Map(rows.map(row => [row.id, {row, children: [], busy: !!row.busy, time: row.updated || 0}]));
+  const roots = [];
+  for (const node of byId.values()) {
+    const parent = byId.get(node.row.parent_id);
+    if (parent && (parent.row.nest_level || 0) < (node.row.nest_level || 0)) parent.children.push(node);
+    else roots.push(node);
+  }
+  function prepare(node) {
+    for (const child of node.children) {
+      prepare(child);
+      node.busy ||= child.busy;
+      node.time = Math.max(node.time, child.time);
+    }
+  }
+  function flatten(nodes) {
+    return nodes.sort((a,b) => Number(b.busy) - Number(a.busy) || b.time - a.time)
+      .flatMap(n => [n.row, ...flatten(n.children)]);
+  }
+  roots.forEach(prepare);
+  return flatten(roots);
+}
 const subBackBar = el('div', 'sub-backbar');
 subBackBar.id = 'subBackBar';
 subBackBar.hidden = true;
@@ -3000,9 +3080,10 @@ function paintSubChrome() {
     for (const c of subs) {
       const chip = el('button', 'sub-chip' + (c.busy ? ' run' : ''));
       chip.type = 'button';
-      chip.title = `${c.name} (${c.model_name})${c.description ? ' - ' + c.description : ''}`;
+      chip.title = `${c.name} (${c.model_name})${c.parent_name ? ' under ' + c.parent_name : ''}${c.description ? ' - ' + c.description : ''}`;
       chip.innerHTML = `<span class="sub-dot ${c.busy ? 'run' : c.status}"></span><span class="sub-chip-nm">${esc(c.name)}</span>` +
         `<span class="sub-chip-st">${esc(c.busy ? 'Working' : c.model_name.split(' ')[0])}</span>`;
+      if (c.nest_level) chip.prepend('↳ ');
       chip.onclick = () => openChat(c.id);
       subStrip.appendChild(chip);
     }
@@ -3049,7 +3130,13 @@ async function deleteChat(id) {
   if (!id || !window.confirm('Delete this chat? (Its files on disk stay.)')) return;
   await api(`/api/chats/${id}/meta`, { deleted: true });
   S.chats = S.chats.filter((c) => c.id !== id);
+  storeDraft(id, '', []);
   if (S.chat !== id) return paintList();
+  if (window.KCD?.active()) await KCD.stop();
+  draftOwner = null;
+  input.value = '';
+  S.chips = [];
+  paintChips();
   S.chat = null;
   const next = S.chats.find((c) => !c.archived) || S.chats[0];
   if (next) openChat(next.id); else newChat();
@@ -3098,6 +3185,7 @@ function autoSize() {
   input.style.height = Math.min(sh, maxH) + 'px';
   input.style.overflowY = sh > maxH + 1 ? 'auto' : 'hidden';
   setBusy();
+  saveDraftSoon();
 }
 window.addEventListener('resize', autoSize);
 input.addEventListener('input', () => { autoSize(); mention(); });
@@ -3114,6 +3202,7 @@ $('sendBtn').onclick = () => (window.KCD?.active() ? KCD.stopThenSend() : send()
 $('stopBtn').onclick = stop;
 
 async function send(opts = {}) {
+  if (photoUpload && opts.files === undefined) return toast('Wait for the photos to finish uploading');
   const text = (opts.text !== undefined ? opts.text : input.value).trim();
   const files = opts.files !== undefined ? opts.files.slice() : S.chips.slice();
   if (!text && !files.length) return;
@@ -3142,8 +3231,11 @@ async function send(opts = {}) {
     }
   } catch (e) {
     toast(e.message);
-    if (opts.text === undefined && S.chat === chatId && !input.value.trim()) input.value = text;
-    else if (opts.text === undefined) toast('Not sent: ' + text.slice(0, 60), 8000);
+    if (opts.text === undefined && S.chat === chatId && !input.value.trim()) {
+      input.value = text;                          // refused: the message and its attachments go back in the composer
+      if (opts.files === undefined && !S.chips.length) { S.chips = files.slice(); paintChips(); }
+      autoSize();
+    } else if (opts.text === undefined) toast('Not sent: ' + text.slice(0, 60), 8000);
   }
 }
 
@@ -3372,24 +3464,58 @@ function paintChips() {
   S.chips.forEach((p, i) => box.appendChild(chipEl(p, () => { S.chips.splice(i, 1); paintChips(); })));
   KCH.paintPendingChips?.(box);
   setBusy();
+  saveDraftSoon();
 }
 KCH.paintChips = paintChips;
-/* a pasted or dropped image: saved with the chat (attachments/) and attached to the next message */
-async function attachImage(file, name) {
-  if (!S.chat) await newChat();
-  const data = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.readAsDataURL(file); });
+/* Upload the original bytes once. A slow photo must never land in a different conversation. */
+let photoUpload = false;
+async function attachPhotos(files, pasted = false) {
+  if (!files.length) return;
+  if (photoUpload) return toast('A photo is already uploading');
+  photoUpload = true;
+  const status = $('photoStatus');
+  status.hidden = false;
+  $('sendBtn').disabled = true;
   try {
-    const r = await api(`/api/chats/${S.chat}/attach`, { data, mime: file.type, name: name || '' });
-    addChip(r.path);
+    if (!S.chat) await newChat();
+    const chat = S.chat;
+    if (!chat) throw new Error('Open a chat before adding photos');
+    for (const [i, file] of files.entries()) {
+      if (S.chat !== chat) throw new Error('Chat changed. Select the photos again.');
+      status.textContent = 'Uploading photo ' + (i + 1) + ' of ' + files.length + '…';
+      if (!file.size || file.size > 15 * 1024 * 1024) throw new Error('Choose a non-empty photo up to 15 MB');
+      const types = {'image/jpeg':'jpg', 'image/png':'png', 'image/webp':'webp', 'image/bmp':'bmp', 'image/gif':'gif'};
+      const ext = types[file.type];
+      if (!ext && (file.type || !IMG_RE.test(file.name))) throw new Error('Choose a JPEG, PNG, WebP, GIF or BMP image');
+      let name = pasted && file.name === 'image.png' ? '' : file.name;
+      if (name && ext && !IMG_RE.test(name)) name += '.' + ext;
+      const params = new URLSearchParams({ name, mime: file.type });
+      const result = await api(`/api/chats/${encodeURIComponent(chat)}/attach?${params}`, file);
+      if (!result.path) throw new Error(result.error || 'Photo upload failed');
+      if (S.chat !== chat) throw new Error('Chat changed. Photo saved to the original chat folder only.');
+      addChip(result.path);
+    }
   } catch (err) { toast(err.message); }
+  finally {
+    photoUpload = false;
+    status.hidden = true;
+    status.textContent = '';
+    $('sendBtn').disabled = false;
+    setBusy();
+  }
 }
+$('photoPicker').onchange = (event) => {
+  const files = Array.from(event.target.files || []);
+  event.target.value = '';
+  attachPhotos(files);
+};
 input.addEventListener('paste', (e) => {
   const cd = e.clipboardData;
   if (!cd || cd.getData('text/plain')) return;           // text (even with a picture of it, as Office copies) pastes as text
   const imgs = [...(cd.files || [])].filter((f) => f.type.startsWith('image/'));
   if (!imgs.length) return;
   e.preventDefault();
-  (async () => { for (const f of imgs) await attachImage(f, f.name && f.name !== 'image.png' ? f.name : ''); })();
+  attachPhotos(imgs, true);
 });
 function addChip(path) {
   if (!S.chips.includes(path)) S.chips.push(path);
@@ -3397,7 +3523,16 @@ function addChip(path) {
   if (!document.body.classList.contains('phone')) input.focus();
 }
 KCH.addChip = addChip;
-$('attachBtn').onclick = () => { input.value += (input.value && !input.value.endsWith(' ') ? ' ' : '') + '@'; input.focus(); mention(); };
+function referenceFile() {
+  input.value += (input.value && !input.value.endsWith(' ') ? ' ' : '') + '@';
+  input.focus();
+  mention();
+}
+$('attachBtn').onclick = () => {
+  if (KCH.openAttachmentSheet && (document.body.classList.contains('phone') || navigator.maxTouchPoints > 0)) {
+    KCH.openAttachmentSheet(referenceFile);
+  } else referenceFile();
+};
 
 /* drag files in: from the tree (a path) or from Windows (images kept with the chat, other files uploaded into the project folder) */
 const box = $('dropBox');
@@ -3408,7 +3543,7 @@ box.addEventListener('drop', async (e) => {
   const p = e.dataTransfer.getData('text/kch-path');
   if (p) return addChip(p);
   for (const f of e.dataTransfer.files || []) {
-    if (f.type.startsWith('image/') && IMG_RE.test(f.name)) { await attachImage(f, f.name); continue; }    // kept with the chat
+    if (f.type.startsWith('image/') && IMG_RE.test(f.name)) { await attachPhotos([f]); continue; }
     const data = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.readAsDataURL(f); });
     const dest = S.project.replace(/[\\/]$/, '') + '\\' + f.name;
     try { await api('/api/files/upload', { path: dest, data }); addChip(dest); window.KCF?.refreshSoon(); } catch (err) { toast(err.message); }
@@ -3715,6 +3850,19 @@ $('projectBtn').onclick = () => {
   nodes.push(open, neu);
   popAt($('projectBtn'), nodes);
 };
+// A remembered chat is reopened only if it still exists: a top-level chat must be in the list (deleted and archived ones
+// are not reopened), a subagent must still be listed under its parent (deleted subagents are left out there).
+async function canReopen(id) {
+  const top = S.chats.find((c) => c.id === id);
+  if (top) return !top.archived;
+  try {
+    const r = await api(`/api/chats/${encodeURIComponent(id)}?limit=1`);
+    const pid = r.meta?.sub_of;
+    if (!pid || r.meta.group_member_of) return false;
+    const parent = await api(`/api/chats/${encodeURIComponent(pid)}?limit=1`);
+    return (parent.embedded_subagents || []).some((c) => c.id === id);
+  } catch { return false; }
+}
 async function setProject(path, opts = {}) {
   const seq0 = openSeq;
   S.project = path;
@@ -3723,6 +3871,17 @@ async function setProject(path, opts = {}) {
   await loadChats();
   window.KCF?.setRoot(path);
   if (opts.boot && openSeq !== seq0) return;     // another chat was opened explicitly while boot loaded
+  const reopen = opts.boot ? rememberedOpen(path) : null;    // a reload comes back to the chat (or subagent) it showed
+  if (reopen) {
+    let ok = await canReopen(reopen);
+    if (opts.boot && openSeq !== seq0) return;
+    if (ok) {
+      try { await openChat(reopen); ok = S.chat === reopen; } catch { ok = false; }
+      if (ok) return;
+      if (openSeq !== seq0 + 1) return;            // the user opened another chat meanwhile
+    }
+    try { sessionStorage.removeItem('kch.openChat'); } catch { /* */ }
+  }
   const last = LS.get('chat:' + path, null);
   const firstActive = S.chats.find((c) => !c.archived);
   if (last && S.chats.find((c) => c.id === last && !c.archived)) await openChat(last);

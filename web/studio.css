@@ -98,7 +98,7 @@
 .st-el[hidden] { display: none; }
 .st-el.master { pointer-events: none; }
 .st-el.locked { cursor: default; }
-.st-view:not(.drawing):not(.grab) .st-el:not(.locked):not(.master):hover { outline: 1px solid rgba(64, 140, 255, .75); outline-offset: 0; }
+.st-view:not(.drawing):not(.grab) .st-el:not(.locked):not(.master):hover { outline: 1px solid rgba(64, 140, 255, .42); outline-offset: 1px; border-radius: 2px; }
 .st-el.sel:hover { outline: none !important; }
 .st-el.flash { animation: st-flash 1.6s ease-out 1; }
 @keyframes st-flash { 0% { outline: 3px solid rgba(255, 138, 61, .95); outline-offset: 4px; } 70% { outline: 3px solid rgba(255, 138, 61, .55); outline-offset: 4px; } 100% { outline: 3px solid rgba(255, 138, 61, 0); outline-offset: 4px; } }
@@ -116,7 +116,8 @@
 .st-p.st-bul::before, .st-p.st-nump::before { content: attr(data-mark); position: absolute; left: 0; width: calc(100% - 100% + 1px); transform: translateX(calc(var(--st-ind) * -0.95)); margin-left: 0; white-space: pre; }
 .st-p.st-bul, .st-p.st-nump { position: relative; }
 .st-p.st-bul::before { margin-left: inherit; }
-.st-el.editing { outline: 1.5px solid #408cff !important; outline-offset: 1px; z-index: 5; cursor: text; }
+.st-el.editing { outline: 1.5px solid #408cff !important; outline-offset: 2px; border-radius: 2px; z-index: 5; cursor: text; }
+.st-el.editing.from-raw { background: rgba(255, 255, 255, .92); box-shadow: 0 2px 10px rgba(0, 0, 0, .14); }
 .st-el.editing .st-text { user-select: text; -webkit-user-select: text; cursor: text; min-height: 100%; position: relative; }
 .st-imgwrap { position: absolute; inset: 0; overflow: hidden; }
 .st-imgwrap img { position: absolute; max-width: none; display: block; -webkit-user-drag: none; }
@@ -126,17 +127,17 @@
 .st-opaque { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: #f1f1f1; border: 1px dashed #b5b5b5; color: #6a6a6a; font: 500 12px var(--sans); }
 
 .st-ov { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
-.st-box { position: absolute; box-shadow: 0 0 0 1.5px #408cff; pointer-events: none; min-height: 0; }
+.st-box { position: absolute; box-shadow: 0 0 0 1.5px #408cff; border-radius: 2px; pointer-events: none; min-height: 0; }
 .st-box.locked { box-shadow: 0 0 0 1.5px #9aa2ad; }
-.st-hd { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; background: #fff; border-radius: 2px; box-shadow: 0 0 0 1.5px #408cff, 0 1px 3px rgba(0, 0, 0, .4); pointer-events: auto; }
-.st-hd::after { content: ""; position: absolute; inset: -7px; }
+.st-hd { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; background: #fff; border-radius: 50%; box-shadow: 0 0 0 1.5px #408cff, 0 1px 2px rgba(0, 0, 0, .3); pointer-events: auto; }
+.st-hd::after { content: ""; position: absolute; inset: -6px; }
 .st-hd-nw { left: 0; top: 0; cursor: nwse-resize; } .st-hd-n { left: 50%; top: 0; cursor: ns-resize; } .st-hd-ne { left: 100%; top: 0; cursor: nesw-resize; }
 .st-hd-e { left: 100%; top: 50%; cursor: ew-resize; } .st-hd-se { left: 100%; top: 100%; cursor: nwse-resize; } .st-hd-s { left: 50%; top: 100%; cursor: ns-resize; }
 .st-hd-sw { left: 0; top: 100%; cursor: nesw-resize; } .st-hd-w { left: 0; top: 50%; cursor: ew-resize; }
-.st-hd-n, .st-hd-s { width: 18px; height: 6px; margin: -3px 0 0 -9px; border-radius: 3px; } .st-hd-e, .st-hd-w { width: 6px; height: 18px; margin: -9px 0 0 -3px; border-radius: 3px; }
-.st-hd.end { width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; cursor: move; }
-.st-hd-rot { left: 50%; top: -26px; border-radius: 50%; cursor: grab; }
-.st-hd-rot::before { content: ""; position: absolute; left: 4.25px; top: 10px; width: 1.5px; height: 16px; background: #408cff; }
+.st-hd-n, .st-hd-s { width: 14px; height: 5px; margin: -2.5px 0 0 -7px; border-radius: 3px; } .st-hd-e, .st-hd-w { width: 5px; height: 14px; margin: -7px 0 0 -2.5px; border-radius: 3px; }
+.st-hd.end { width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; cursor: move; }
+.st-hd-rot { left: 50%; top: -22px; border-radius: 50%; cursor: grab; }
+.st-hd-rot::before { content: ""; position: absolute; left: 3.25px; top: 8px; width: 1.5px; height: 14px; background: #408cff; }
 .st-mq { position: absolute; background: rgba(64, 140, 255, .12); box-shadow: inset 0 0 0 1px #408cff; }
 .st-mq.draw { background: rgba(255, 138, 61, .1); box-shadow: inset 0 0 0 1px #ff8a3d; }
 .st-guide { position: absolute; background: #ff3ea5; }

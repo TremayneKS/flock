@@ -909,6 +909,8 @@ def test_ui(app):
         page.locator(".st-props .st-b[title='Animate']").click()
         page.locator(".st-menu .st-mi", has_text="Fly in").click()
         page.wait_for_function("() => (window.KCS.cur.page.anims || []).length === 1")
+        # The change event can arrive before the save response opens the animation timeline.
+        page.wait_for_selector(".st-anim .st-arow", state="visible", timeout=3000)
         check("Animate adds an effect to the selection and the timeline shows it", page.locator(".st-arow").count() == 1 and page.evaluate("window.KCS.cur.page.anims[0].fx") == "fly")
         page.locator(".st-ahead .st-b", has_text="Play").click()
         page.wait_for_function("() => document.querySelector('.st-el[data-id=\"s2_box\"]').getAnimations().length > 0", timeout=3000)

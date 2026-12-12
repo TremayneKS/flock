@@ -105,6 +105,17 @@ def step(idx, state, tool="run_command", **params):
 
 
 class Activity(unittest.TestCase):
+    def test_foreground_wins_over_older_background_step(self):
+        cid = "foreground-test"
+        try:
+            activity.start(cid, "bg", "old background work", since=time.time()-10, bg=True)
+            self.assertTrue(activity.now(cid)["bg"])
+            activity.start(cid, "fg", "working now")
+            self.assertEqual(activity.now(cid)["what"], "working now")
+            self.assertFalse(activity.now(cid).get("bg"))
+        finally:
+            activity.clear(cid)
+
     def test_events_any_engine(self):
         cid = "chat-a"
         agent.emit(cid, {"type": "tool_start", "call": {"id": "c1", "name": "Bash", "args": json.dumps({"command": "python bench.py --long"})}})

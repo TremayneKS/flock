@@ -85,10 +85,10 @@ class Worker:
         self.error = None
         self.out = queue.Queue()
 
-    def find_python(self):
+    def find_python(self, start=False):
         """A Python that can import PyMuPDF and python-pptx: the configured one, the Studio's own venv, this one, or
         the first `python` on PATH that has them."""
-        if self.python and Path(self.python).exists():
+        if not start and self.python and Path(self.python).exists():
             return self.python
         cands = []
         cfg = (config.peek().get("studio") or {}) if hasattr(config, "peek") else {}
@@ -110,6 +110,8 @@ class Worker:
             w = _sh.which(name)
             if w:
                 cands.append(Path(w))
+        if self.python:
+            cands.insert(0, self.python)
         seen = set()
         for c in cands:
             c = str(c)
@@ -117,23 +119,35 @@ class Worker:
                 continue
             seen.add(c)
             try:
-                r = subprocess.run([c, "-X", "utf8", "-c", "import pymupdf, pptx, lxml; print('ok')"], capture_output=True, text=True,
-                                   timeout=40, **osutil.hidden())
-            except (OSError, subprocess.SubprocessError):
+                if start:
+                    # Probe the actual worker. A separate import check doubles the cost of opening the first file.
+                    self._launch(c)
+                    self.proc.stdin.write(b'{"id":0,"op":"ping"}\n')
+                    self.proc.stdin.flush()
+                    result = self.out.get(timeout=40)
+                    if not result or not result.get("ok") or not result.get("pptx"):
+                        self._discard()
+                        continue
+                else:
+                    r = subprocess.run([c, "-X", "utf8", "-c", "import pymupdf, pptx, lxml; print('ok')"], capture_output=True,
+                                       text=True, timeout=40, **osutil.hidden())
+                    if r.returncode or "ok" not in r.stdout:
+                        continue
+            except (OSError, subprocess.SubprocessError, queue.Empty):
+                if start:
+                    self._discard()
                 continue
-            if r.returncode == 0 and "ok" in r.stdout:
-                self.python = c
-                try:
-                    ROOT.mkdir(parents=True, exist_ok=True)
-                    cache.write_text(json.dumps({"python": c}), encoding="utf-8")
-                except OSError:
-                    pass
-                return c
+            self.python = c
+            try:
+                ROOT.mkdir(parents=True, exist_ok=True)
+                cache.write_text(json.dumps({"python": c}), encoding="utf-8")
+            except OSError:
+                pass
+            return c
         raise StudioError("The Studio needs a Python with PyMuPDF and python-pptx (python install.py --with-studio sets one up, "
                           "or pip install pymupdf python-pptx).")
 
-    def _start(self):
-        py = self.find_python()
+    def _launch(self, py):
         env = dict(os.environ)
         env["PYTHONIOENCODING"] = "utf-8"
         self.proc = subprocess.Popen([py, "-X", "utf8", str(APP / "studio_worker.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -154,7 +168,7 @@ class Worker:
         with self.lock:
             for attempt in (0, 1):
                 if self.proc is None or self.proc.poll() is not None:
-                    self._start()
+                    self.find_python(start=True)
                 self.n += 1
                 rid = self.n
                 try:
@@ -187,15 +201,22 @@ class Worker:
                     raise StudioError("The Studio's file worker stopped.")
         raise StudioError("The Studio's file worker stopped.")
 
-    def stop(self):
-        with self.lock:
-            if self.proc is not None:
+    def _discard(self):
+        proc, self.proc = self.proc, None
+        if proc is not None:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+            if proc.poll() is None:
                 try:
-                    self.proc.stdin.close()
-                    self.proc.terminate()
+                    proc.terminate()
                 except OSError:
                     pass
-                self.proc = None
+
+    def stop(self):
+        with self.lock:
+            self._discard()
 
 
 worker = Worker()
@@ -394,7 +415,7 @@ class Doc:
             except (OSError, ValueError):
                 st = None
             cur = self.sig()
-            pv_ok = self.kind != "pdf" or not st or int((st.get("scene") or {}).get("pv") or 1) >= 2 or int(st.get("rev") or 0) != int(st.get("saved_rev") or 0)
+            pv_ok = self.kind != "pdf" or not st or int((st.get("scene") or {}).get("pv") or 1) >= 3 or int(st.get("rev") or 0) != int(st.get("saved_rev") or 0)
             if st and st.get("scene") and st.get("file_sig") == cur and cur is not None and st.get("v") == 1 and pv_ok:
                 self.scene, self.rev, self.saved_rev = st["scene"], int(st.get("rev") or 0), int(st.get("saved_rev") or 0)
                 self.seen, self.noted = st.get("seen") or {}, st.get("noted") or {}
@@ -2012,7 +2033,8 @@ def _get_layers_cached(doc, pg, px):
     src_i = pg["src"]["i"]
     px_int = int(round(float(px)))
     sig = tuple(doc.file_sig) if isinstance(doc.file_sig, list) else doc.file_sig
-    cache_key = (doc.key, sig, src_i, px_int)
+    pv = int((doc.scene or {}).get("pv") or 1)
+    cache_key = (doc.key, sig, pv, src_i, px_int)
     with _cache_guard:
         hit = _layers_cache.get(cache_key)
         if hit is not None and _layers_files_exist(doc.dir, hit):
@@ -2028,7 +2050,7 @@ def _get_layers_cached(doc, pg, px):
                 return hit
         res = worker.call("layers", state=str(doc.dir), i=src_i, px=float(px_int), timeout=180)
         payload = {k: v for k, v in res.items() if k not in ("id", "ok")}
-        payload["v"] = f"{sig[0]}-{sig[1]}" if sig else str(doc.rev0)
+        payload["v"] = f"{sig[0]}-{sig[1]}-p{pv}" if sig else f"{doc.rev0}-p{pv}"
         with _cache_guard:
             if len(_layers_cache) > 128:
                 _layers_cache.clear()

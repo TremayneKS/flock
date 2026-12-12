@@ -414,6 +414,7 @@ body.dragging iframe, body.dragging-h iframe { pointer-events: none; }
 #composer { flex: none; padding: 0 max(24px, calc((100% - 52rem) / 2)) 12px; }
 #chips { display: flex; flex-wrap: wrap; gap: 5px; padding: 0 2px 6px; }
 #chips:empty { display: none; }
+#photoStatus { padding: 4px 8px 8px; font-size: 13px; color: var(--ink-2); }
 .box { display: flex; align-items: flex-end; gap: 6px; padding: 8px 8px 8px 14px; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-2); transition: box-shadow .15s; }
 .box:focus-within { box-shadow: inset 0 0 0 1px var(--accent-line), 0 0 0 3px var(--accent-soft); }
 .box.drop { box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 0 4px var(--accent-soft); }
@@ -901,3 +902,13 @@ body.dragging-chats .loose { min-height: 60px; }
 .m-media-fs svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .m-media-name { margin-top: 3px; font-size: 11.5px; opacity: .6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prose a.file-link { cursor: pointer; }
+
+/* Settings > Phone (settings.js) */
+.phone-card .phone-fix { color: var(--ink-2); }
+.phone-share { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; margin-top: 12px; }
+.phone-qr { width: 196px; height: 196px; border-radius: 10px; background: #fff; padding: 6px; image-rendering: pixelated; flex: none; }
+.phone-steps { flex: 1 1 260px; min-width: 0; }
+.phone-steps label { display: block; color: var(--soft); font-size: 12px; margin-bottom: 4px; }
+.phone-url { display: flex; gap: 8px; align-items: center; }
+.phone-url code { flex: 1; min-width: 0; overflow-wrap: anywhere; font: 13px/1.4 var(--mono); padding: 6px 8px; border-radius: 7px; box-shadow: inset 0 0 0 1px var(--line-2); user-select: all; }
+.phone-steps ol { margin: 10px 0 6px; padding-left: 20px; line-height: 1.55; }

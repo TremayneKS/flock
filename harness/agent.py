@@ -145,7 +145,9 @@ def act_publish(cid):
 # that sat in `until ...; do sleep 20; done` made every step take 3 minutes and kept the user waiting.
 WAIT_RULE = ("Start long jobs (benchmarks, long builds, servers, downloads) in the background, then check on them with "
              "quick commands that finish in under 30 seconds, and tell the user what you are waiting for. Never sit in one "
-             "command for minutes (no sleep loops that wait for a job).")
+             "command for minutes (no sleep loops that wait for a job). Batch independent tool calls and related "
+             "checks. Do useful work while a job runs, then wait for completion where supported. Avoid repeated "
+             "status calls. Inspect failures before changing anything that depends on them.")
 # Every engine's note carries this (system_prompt, assistant_prompt, the Claude and Codex notes, Antigravity's first prompt):
 # the page turns such a path into a player or the picture (web/app.js withMedia).
 MEDIA_RULE = ("To show the user a sound, video or picture in the chat, write the file's absolute path in backticks on "
@@ -581,6 +583,18 @@ class SteerCut:
                 return False
             if self.run.cancel.wait(min(0.2, left)):
                 return True
+
+
+def has_subagent_report(run):
+    """Only a complete report with a body warrants handing off at a tool boundary."""
+    if run.cancel.is_set():
+        return False
+    for item in run.queue[:]:
+        if item.get("soft"):
+            header, _, body = str(item.get("text") or "").lstrip().partition("\n\n")
+            if header.startswith(("[Report from subagent ", "[Findings from subagent ")) and body.strip():
+                return True
+    return False
 
 
 def take_queue(run):

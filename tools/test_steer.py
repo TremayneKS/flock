@@ -173,6 +173,24 @@ class Patched(unittest.TestCase):
 
 # ---------------------------------------------------------------------------------------------------- Claude Code
 class ClaudeCode(Patched):
+    def test_completed_report_waits_for_all_parallel_results(self):
+        c = Cli()
+        try:
+            c.ev(start(), said(tool="first"), said(tool="second"))
+            self.assertTrue(until(lambda: c.roles().count("assistant") >= 2))
+            c.say("[Report from subagent Review]\n\nAll done.", soft=True)
+            c.ev(came_back("first"))
+            self.assertTrue(until(lambda: "tool" in c.roles()))
+            self.assertFalse(c.wrote("control_request"))
+            c.ev(came_back("second"))
+            self.assertTrue(until(lambda: len(c.wrote("control_request")) == 1))
+            c.ev(result(err=True))
+            self.assertTrue(until(lambda: len(c.user_texts()) == 2))
+            self.assertIn("All done.", c.user_texts()[-1])
+            c.ev(start(), said("Received"), result())
+        finally:
+            c.end()
+
     def test_a_message_goes_in_while_claude_idles_on_background_work(self):
         """The 21 Nov case: Claude ended its reply with a benchmark still running in the background; the user's message
         then waited for the whole benchmark. Now it is written into Claude's input within a second, nothing is cut."""

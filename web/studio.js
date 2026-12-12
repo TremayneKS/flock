@@ -369,6 +369,7 @@
       this.path = cx.src.path; this.alive = true;
       this.sel = new Set(); this.layers = {}; this.nodes = new Map();
       this.zoom = 1; this.panX = 0; this.panY = 0; this.tool = 'select';
+      this.userZoomed = false; this._overscrollY = 0; this._overscrollAt = 0; this._pageFlipUntil = 0; this._flipping = false;
       this.editing = null; this.rev = 0; this.pageId = null; this.clip = null;
       this.queue = Promise.resolve();
       this.root = h('div', 'st');
@@ -413,7 +414,33 @@
     }
 
     /* ---- pages */
-    async showPage(id, fit) {
+    panBounds(pg = this.page, z = this.zoom) {
+      const r = this.view ? this.view.getBoundingClientRect() : null;
+      if (!pg || !r || r.width < 20 || r.height < 20) return null;
+      const pad = 24, pw = pg.w * z, ph = pg.h * z;
+      const minX = pw + pad * 2 > r.width ? r.width - pw - pad : (r.width - pw) / 2;
+      const maxX = pw + pad * 2 > r.width ? pad : (r.width - pw) / 2;
+      const minY = ph + pad * 2 > r.height ? r.height - ph - pad : (r.height - ph) / 2;
+      const maxY = ph + pad * 2 > r.height ? pad : (r.height - ph) / 2;
+      return { minX, maxX, minY, maxY, vw: r.width, vh: r.height, pw, ph, pad };
+    }
+    async stepPage(delta, opts = {}) {
+      if (!this.scene || !this.scene.pages || this.scene.pages.length < 2 || this._flipping) return false;
+      const idx = this.scene.pages.findIndex((p) => p.id === this.pageId);
+      const next = this.scene.pages[idx + delta];
+      if (!next) return false;
+      this._flipping = true;
+      try {
+        await this.showPage(next.id, false, { align: opts.align || (delta < 0 ? 'bottom' : 'top') });
+        return true;
+      } finally {
+        this._flipping = false;
+        this._pageFlipUntil = Math.max(this._pageFlipUntil, performance.now() + 260);
+      }
+    }
+    async showPage(id, fit, opts = {}) {
+      const prevPanX = this.panX;
+      this._overscrollY = 0;
       this.pageId = id;
       let pg = this.page;
       if (pg.lazy) {
@@ -423,11 +450,26 @@
       }
       this.sel.clear();
       this.renderPage();
-      if (fit || !this.fitted) this.fit();
+      if (!this.fitted || !this.userZoomed) {
+        this.fit();
+      } else {
+        const b = this.panBounds(pg, this.zoom);
+        if (b) {
+          const nextX = (b.pw + b.pad * 2 > b.vw) ? clamp(prevPanX, b.minX, b.maxX) : (b.vw - b.pw) / 2;
+          const nextY = opts.align === 'bottom' ? b.minY : b.maxY;
+          this.setView(this.zoom, nextX, nextY);
+        } else {
+          this.fit();
+        }
+      }
       this.overlay();
       window.KCS._ui.pageChanged(this);
       this.sendSel();
-      if (this.kind === 'pdf' && pg.src) this.loadLayers(pg, 1500);
+      if (this.kind === 'pdf' && pg.src) {
+        const need = Math.max(pg.w, pg.h) * this.zoom * (window.devicePixelRatio || 1);
+        const initPx = need > 1875 ? Math.min(7000, need > 3800 ? 7000 : 3800) : 1500;
+        this.loadLayers(pg, initPx);
+      }
     }
     async loadLayers(pg, px) {
       const i = pg.src.i, have = this.layers[i];
@@ -654,12 +696,12 @@
         const line = one && isLine(one);
         const hs = line ? ['w', 'e'] : ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
         for (const k of hs) {
-          if (!line && (sw < 26 || sh < 26) && k.length === 1 && (k === 'n' || k === 's' ? sw < 26 : sh < 26)) continue;
+          if (!line && k.length === 1 && ((k === 'n' || k === 's') ? sw < 48 : sh < 30)) continue;
           const d = h('div', 'st-hd st-hd-' + k + (line ? ' end' : ''));
           d.dataset.h = k;
           box.appendChild(d);
         }
-        if (!line) { const rh = h('div', 'st-hd st-hd-rot'); rh.dataset.h = 'rot'; rh.title = 'Rotate (hold Shift for 15° steps)'; box.appendChild(rh); }
+        if (!line && (sw >= 28 || sh >= 22)) { const rh = h('div', 'st-hd st-hd-rot'); rh.dataset.h = 'rot'; rh.title = 'Rotate (hold Shift for 15° steps)'; box.appendChild(rh); }
       }
       ov.appendChild(box);
     }
@@ -811,7 +853,7 @@
     nudge(dx, dy) { const ch = this.selected().filter((e) => !e.lock).map((e) => [e.id, { x: r2((e.x || 0) + dx), y: r2((e.y || 0) + dy) }]); if (ch.length) this.update(ch); }
     order(to) { const ids = this.selected().map((e) => e.id); if (ids.length) this.send(ids.map((id) => ({ op: 'reorder', id, to }))); }
     style(set) {                                       // on the selection (or on the words selected while typing)
-      if (this.editing && window.KCS._ui.styleRange(this, set)) return;
+      if (this.editing && window.KCS._ui.styleRange(this, set)) { this._editStyled = true; return; }
       set = { ...set };
       for (const k of ['b', 'i', 'u']) if (set[k] === 'toggle') set[k] = this.selected().every((e) => e[k]) ? null : true;
       const ch = [];
@@ -840,10 +882,18 @@
     measure(id) {                                      // the height a text box's words need at its width
       const n = this.nodes.get(id), t = n && n.querySelector('.st-text');
       if (!t) return 0;
-      const old = [n.style.height, t.style.height];
-      n.style.height = 'auto'; t.style.height = 'auto';
+      const old = [n.style.height, t.style.position, t.style.inset, t.style.height, t.style.minHeight];
+      n.style.height = 'auto';
+      t.style.position = 'relative';
+      t.style.inset = 'auto';
+      t.style.height = 'auto';
+      t.style.minHeight = '0';
       const hh = r2(t.getBoundingClientRect().height / this.zoom);
-      n.style.height = old[0]; t.style.height = old[1];
+      n.style.height = old[0];
+      t.style.position = old[1];
+      t.style.inset = old[2];
+      t.style.height = old[3];
+      t.style.minHeight = old[4];
       return hh;
     }
 
@@ -851,10 +901,12 @@
     editText(id) {
       const e = this.el(id);
       if (!e || e.lock || !(e.t === 'text' || (e.t === 'shape' && !isLine(e)))) return;
-      if (isRaw(e)) {                                   // a PDF's own block: from here on it is typed text in the nearest font
-        e.reflow = true; e.auto = 'height'; e.w = r2(e.w * 1.02 + 2);
+      const wasRaw = isRaw(e);
+      this._editOrig = { wasRaw, reflow: e.reflow, auto: e.auto, w: e.w, h: e.h };
+      this._editStyled = false;
+      if (wasRaw) {                                     // preview as editable DOM text without mutating the PDF until something actually changes
+        e.reflow = true; e.auto = 'height';
         this.refresh(id);
-        this.pendingReflow = { reflow: true, auto: 'height', w: e.w };
       }
       const n = this.nodes.get(id);
       let box = n.querySelector('.st-text');
@@ -862,6 +914,7 @@
       this.editing = id;
       this.before = JSON.stringify(parasOf(e));
       n.classList.add('editing');
+      if (wasRaw) n.classList.add('from-raw');
       box.contentEditable = 'true';
       box.spellcheck = false;
       box.focus();
@@ -880,21 +933,47 @@
       const id = this.editing;
       if (!id) return;
       const e = this.el(id), n = this.nodes.get(id);
+      const orig = this._editOrig;
+      const styled = !!this._editStyled;
       this.editing = null;
+      this._editOrig = null;
+      this._editStyled = false;
       if (!e || !n) return;
       const box = n.querySelector('.st-text');
       box.removeEventListener('input', this._grow); box.removeEventListener('keydown', this._ek);
       const paras = readText(box, e);
       box.contentEditable = 'false';
-      n.classList.remove('editing');
-      const set = { ...(this.pendingReflow || {}) };
-      this.pendingReflow = null;
-      if (JSON.stringify(paras) !== this.before) set.paras = paras;
+      n.classList.remove('editing', 'from-raw');
+      const changed = JSON.stringify(paras) !== this.before || styled;
+      if (!changed) {
+        if (orig && orig.wasRaw) {
+          delete e.reflow;
+          if (orig.auto === undefined) delete e.auto; else e.auto = orig.auto;
+          e.w = orig.w; e.h = orig.h;
+          this.refresh(id);
+        }
+        this.overlay();
+        window.KCS._ui.selChanged(this);
+        this.view.focus({ preventScroll: true });
+        return;
+      }
       if (!paras.length && e.t === 'text' && !e.fill && !e.stroke) { this.sel.delete(id); this.send([{ op: 'delete', ids: [id] }]); this.overlay(); return; }
-      if (set.paras) { e.paras = paras; delete e.text; }
+      const set = {};
+      if (orig && orig.wasRaw) {
+        e.w = r2(orig.w * 1.02 + 2);
+        set.reflow = true;
+        set.auto = 'height';
+        set.w = e.w;
+      }
+      set.paras = paras;
+      e.paras = paras;
+      delete e.text;
       this.refresh(id);
-      if (e.t === 'text' && e.auto !== 'none') { const mh = this.measure(id); if (mh && Math.abs(mh - e.h) > 0.5) set.h = mh; }
-      if (Object.keys(set).length) this.update([[id, set]], set.paras ? undefined : undefined);
+      if (e.t === 'text' && e.auto !== 'none') {
+        const mh = this.measure(id);
+        if (mh && Math.abs(mh - e.h) > 0.5) set.h = mh;
+      }
+      this.update([[id, set]]);
       this.overlay();
       window.KCS._ui.selChanged(this);
       this.view.focus({ preventScroll: true });
@@ -905,20 +984,79 @@
       const V = this.view;
       this.wireScrollbar(this.sbX, this.sbXThumb, 'x');
       this.wireScrollbar(this.sbY, this.sbYThumb, 'y');
+      const OVERSCROLL_THRESHOLD = 180;
+      const OVERSCROLL_RESET_MS = 450;
+      const PAGE_FLIP_COOLDOWN_MS = 320;
       V.addEventListener('wheel', (ev) => {
         ev.preventDefault();
         if (ev.ctrlKey || ev.metaKey) {
           this.userZoomed = true;
+          this._overscrollY = 0;
           this.zoomAt(Math.exp(-ev.deltaY * (ev.deltaMode ? 0.05 : 0.0022)), ev.clientX, ev.clientY);
-        } else {
-          const scale = ev.deltaMode === 1 ? 18 : ev.deltaMode === 2 ? Math.max(V.clientHeight * 0.85, 240) : 1;
-          const rawX = ev.deltaX * scale;
-          const rawY = ev.deltaY * scale;
-          const dx = ev.shiftKey ? (rawY || rawX) : rawX;
-          const dy = ev.shiftKey ? 0 : rawY;
-          this.userZoomed = true;
-          this.setView(this.zoom, this.panX - dx, this.panY - dy);
+          return;
         }
+        const scale = ev.deltaMode === 1 ? 18 : ev.deltaMode === 2 ? Math.max(V.clientHeight * 0.85, 240) : 1;
+        const rawX = ev.deltaX * scale;
+        const rawY = ev.deltaY * scale;
+        const dx = ev.shiftKey ? (rawY || rawX) : rawX;
+        const dy = ev.shiftKey ? 0 : rawY;
+        const b = this.panBounds();
+        if (!b) {
+          this.setView(this.zoom, this.panX - dx, this.panY - dy);
+          return;
+        }
+        const now = performance.now();
+        if (now < this._pageFlipUntil) return;
+        const pages = (this.scene && this.scene.pages) || [];
+        const idx = pages.findIndex((p) => p.id === this.pageId);
+        const hasNext = idx >= 0 && idx < pages.length - 1;
+        const hasPrev = idx > 0;
+        const nextX = dx ? clamp(this.panX - dx, b.minX, b.maxX) : this.panX;
+        const verticalIntent = dy !== 0 && Math.abs(dy) >= Math.abs(dx);
+
+        if (verticalIntent) {
+          if (now - this._overscrollAt > OVERSCROLL_RESET_MS) this._overscrollY = 0;
+          if (dy > 0) {
+            if (this.panY > b.minY + 1) {
+              this._overscrollY = 0;
+              this.setView(this.zoom, nextX, Math.max(b.minY, this.panY - dy));
+              return;
+            }
+            if (hasNext) {
+              if (this._overscrollY < 0) this._overscrollY = 0;
+              this._overscrollY += dy;
+              this._overscrollAt = now;
+              if (this._overscrollY >= OVERSCROLL_THRESHOLD) {
+                this._overscrollY = 0;
+                this._pageFlipUntil = now + PAGE_FLIP_COOLDOWN_MS;
+                this.stepPage(1, { align: 'top' });
+                return;
+              }
+            }
+            this.setView(this.zoom, nextX, b.minY);
+            return;
+          }
+          if (this.panY < b.maxY - 1) {
+            this._overscrollY = 0;
+            this.setView(this.zoom, nextX, Math.min(b.maxY, this.panY - dy));
+            return;
+          }
+          if (hasPrev) {
+            if (this._overscrollY > 0) this._overscrollY = 0;
+            this._overscrollY += dy;
+            this._overscrollAt = now;
+            if (this._overscrollY <= -OVERSCROLL_THRESHOLD) {
+              this._overscrollY = 0;
+              this._pageFlipUntil = now + PAGE_FLIP_COOLDOWN_MS;
+              this.stepPage(-1, { align: 'bottom' });
+              return;
+            }
+          }
+          this.setView(this.zoom, nextX, b.maxY);
+          return;
+        }
+        this._overscrollY = 0;
+        this.setView(this.zoom, nextX, clamp(this.panY - dy, b.minY, b.maxY));
       }, { passive: false });
       V.addEventListener('pointerdown', (ev) => this.down(ev));
       V.addEventListener('dblclick', (ev) => {
@@ -974,6 +1112,8 @@
       if (mod && (k === '0')) { this.userZoomed = false; this.fit(); return done(); }
       if (mod && (k === '=' || k === '+')) { this.userZoomed = true; this.zoomAt(1.25); return done(); }
       if (mod && k === '-') { this.userZoomed = true; this.zoomAt(0.8); return done(); }
+      if (!mod && k === 'PageDown') { this.stepPage(1, { align: 'top' }); return done(); }
+      if (!mod && k === 'PageUp') { this.stepPage(-1, { align: 'top' }); return done(); }
       if (!mod && k === 'Enter' && this.sel.size === 1) { this.editText([...this.sel][0]); return done(); }
       if (!mod && k.length === 1 && 'vhtrol'.includes(k.toLowerCase())) { window.KCS._ui.setTool(this, { v: 'select', h: 'hand', t: 'text', r: 'rect', o: 'ellipse', l: 'line' }[k.toLowerCase()]); return done(); }
     }
@@ -1042,7 +1182,7 @@
       let moved = false, dx = 0, dy = 0;
       track((e2) => {
         const raw = [(e2.clientX - start.cx) / this.zoom, (e2.clientY - start.cy) / this.zoom];
-        if (!moved && Math.hypot(e2.clientX - start.cx, e2.clientY - start.cy) < 3) return;
+        if (!moved && Math.hypot(e2.clientX - start.cx, e2.clientY - start.cy) < 5) return;
         if (!moved) { moved = true; this.drag = 'move'; this.pageEl.classList.add('dragging'); this.ov.querySelectorAll('.st-hd').forEach((n) => n.style.display = 'none'); }
         dx = raw[0]; dy = raw[1];
         if (e2.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }

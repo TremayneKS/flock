@@ -92,6 +92,11 @@ User-facing docs: README.md, INSTALL.md, examples/profile.example.json.
     `dictation.py` + `whisper_worker.py` live dictation in its own venv (the page streams 16 kHz PCM to /api/dictation;
     a small model shows words as they are said, the accurate model polishes each stretch at a pause and after Stop);
     `stream_policy.py` the stdlib streaming policy (LocalAgreement-2, cuts, seams), tested by `tools/test_dictation.py`.
+  - `phone.py` Settings > Phone: finds the tailscale CLI, adds/removes one Tailscale Serve route to this app (first free
+    https port, never Funnel, other routes untouched), keeps {host: login} in config.json "phone" for `server.remote_ok`
+    (each host paired with its own logins). Its API answers only the local window (`server.desktop_only`); a proxied
+    request claiming a loopback Host is refused. `qr.py` the address as a QR code (stdlib). Test: `tools/test_phone.py`
+    with `tools/fake_tailscale.py` (never the real Tailscale).
   - `osutil.py` everything that differs between Windows, macOS and Linux (`long_path` for paths past 260 characters).
     `store.py` chats (paged reads for long ones: `Chat.window`). `groups.py` chat groups (KCH_HOME/groups.json + `group`
     in each chat.json); `chat_import.py` also reads the Claude desktop app's own session list (titles, which session a

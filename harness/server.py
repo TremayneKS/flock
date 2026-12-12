@@ -23,6 +23,7 @@ from pathlib import Path
 from . import agent, burn_monitor, chat_import, cli_auth, config, desktop, dictation, fork as chat_fork, groups, imports, llm, mcp, meetings, osutil, presets, preview, providers, sections, selfupdate, skills, store, tools, updates
 from . import computer, effort, resume, subagents
 from . import vision
+from . import phone
 from . import runtime as runtime_mod
 from .runtime import runtime
 
@@ -36,22 +37,53 @@ def _remote():
     https name on the tailnet to this port and says who is asking. Off unless the profile has
     "remote": {"hosts": ["pc.tailXXXX.ts.net"], "tailscale_logins": ["me@example.com"]}.
     A request for one of those names must carry Tailscale's Tailscale-User-Login header with an allowed login; a
-    request to 127.0.0.1 is treated exactly as before."""
-    r = config.get().get("remote") or {}
-    hosts = {str(h).lower() for h in r.get("hosts") or []}
-    return hosts, {str(x).lower() for x in r.get("tailscale_logins") or []}
+    request to 127.0.0.1 is treated exactly as before.
+    -> {host: the logins allowed on that host}. Each source keeps its own pairs: the profile's logins never open the
+    host Settings > Phone set up, and the phone's login never opens the profile's hosts."""
+    r = config.peek().get("remote") or {}
+    logins = frozenset(str(x).strip().lower() for x in r.get("tailscale_logins") or [] if str(x).strip())
+    allow = {str(h).lower(): set(logins) for h in r.get("hosts") or []}
+    for h, ls in phone.allowed().items():        # Settings > Phone (phone.py): its own host, its own login
+        allow[h] = allow.get(h, set()) & ls if h in allow else set(ls)    # a host in both: only a login both allow
+    return allow
+
+
+# Headers a reverse proxy (Tailscale Serve among them) adds. A request carrying them came through a proxy, so it is never
+# the local window, whatever its Host says: Serve keeps the Host header the sender chose, and routes by the TLS name.
+PROXIED = ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded", "Tailscale-User-Login",
+           "Tailscale-Funnel-Request")
+
+
+def proxied(headers):
+    return any(headers.get(h) is not None for h in PROXIED)
+
+
+def desktop_only(headers):
+    """The local window on this computer: a loopback Host, no proxy in between (Settings > Phone's own buttons)."""
+    return headers.get("Host", "") in ALLOWED_HOSTS and not proxied(headers) and not remote_ok(headers)[0]
+
+
+REFUSED_PAGE = ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+                "<title>Flock: not allowed</title><body style='font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:3rem auto;"
+                "padding:0 1.2rem;color:#ddd;background:#161615'><h1 style='font-size:1.3rem'>This Flock is not shared with you</h1>"
+                "<p>It only opens for the Tailscale account that turned on phone access on the computer.</p>"
+                "<p>On this phone, open the Tailscale app and sign in with that same account, keep Tailscale connected, then "
+                "reload this page.</p><p style='color:#999'>On the computer, Flock's Settings &gt; Phone shows which account "
+                "that is and the last refused attempt.</p></body>").encode("utf-8")
 
 
 def remote_ok(headers):
     """(is this a remote request?, is it allowed?)"""
-    hosts, logins = _remote()
+    allow = _remote()
     host = (headers.get("Host") or "").lower()
-    if not hosts or host not in hosts:
+    if host not in allow:
         return False, False
+    logins = allow[host]
     origin = headers.get("Origin")
-    if origin and origin.lower() not in {f"https://{host}", f"http://{host}"}:
+    if origin and origin.lower() != f"https://{host}":
         return True, False
-    return True, (headers.get("Tailscale-User-Login") or "").lower() in logins
+    login = (headers.get("Tailscale-User-Login") or "").strip().lower()
+    return True, bool(login) and login in logins
 
 
 def csp():
@@ -60,7 +92,8 @@ def csp():
             f"frame-src 'self' {frames}; connect-src 'self'; font-src 'self'; media-src 'self' blob:; object-src 'none'; "
             "base-uri 'none'; form-action 'none'")
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
-         ".svg": "image/svg+xml", ".woff2": "font/woff2", ".ico": "image/x-icon", ".png": "image/png", ".json": "application/json"}
+         ".svg": "image/svg+xml", ".woff2": "font/woff2", ".ico": "image/x-icon", ".png": "image/png", ".json": "application/json",
+         ".webmanifest": "application/manifest+json"}
 STARTED = time.time()
 
 # ---- the page must always start. The chat list and the start-up state are built from parts read from files that other
@@ -330,15 +363,40 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         is_remote, allowed = remote_ok(self.headers)
         if is_remote:
+            if self.headers.get("Tailscale-Funnel-Request") is not None:     # the public internet (Funnel): never
+                allowed = False
             if not allowed:
+                phone.note_refused(self.headers, self._why_refused())
                 self._json({"error": "Not allowed."}, 403)
                 return False
-        elif host not in ALLOWED_HOSTS or (origin and origin not in ALLOWED_ORIGINS):
+        elif host not in ALLOWED_HOSTS or (origin and origin not in ALLOWED_ORIGINS) or proxied(self.headers):
             self._json({"error": "Not allowed."}, 403)
             return False
         if changing and self.headers.get("X-Flock-App") != "1" and self.headers.get("X-Nest-App") != "1" and self.headers.get("X-KC-App") != "1":
             self._json({"error": "Not allowed."}, 403)
             return False
+        return True
+
+    def _why_refused(self):
+        h = self.headers
+        if h.get("Tailscale-Funnel-Request") is not None:
+            return "came from the public internet (Funnel)"
+        origin = h.get("Origin")
+        if origin and origin.lower() != "https://" + (h.get("Host") or "").lower():
+            return "came from another website"
+        if not (h.get("Tailscale-User-Login") or "").strip():
+            return "had no Tailscale login (a tagged device, or not through Tailscale Serve)"
+        return "was signed in to a different Tailscale account"
+
+    def _remote_refused(self):
+        """A phone whose Tailscale login is not allowed gets a page that says so, instead of an app that cannot load."""
+        is_remote, allowed = remote_ok(self.headers)
+        if not is_remote and not proxied(self.headers):
+            return False
+        if allowed and self.headers.get("Tailscale-Funnel-Request") is None:
+            return False
+        phone.note_refused(self.headers, self._why_refused())
+        self._bytes(REFUSED_PAGE, "text/html; charset=utf-8", 403)
         return True
 
     def _json(self, value, status=200):
@@ -348,6 +406,9 @@ class Handler(BaseHTTPRequestHandler):
             body = gzip.compress(body, 5)
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        if status == 403 and self.command == "POST":
+            # The guard may have refused the request before reading its body.
+            self.send_header("Connection", "close")
         if packed:
             self.send_header("Content-Encoding", "gzip")
             self.send_header("Vary", "Accept-Encoding")
@@ -414,6 +475,9 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlsplit(self.path).path
         status = 200
         try:
+            if (path in ("/", "/index.html") or path.startswith("/static/")) and self._remote_refused():
+                status = 403
+                return
             if path == "/" or path == "/index.html":
                 return self._static("index.html")
             if path.startswith("/static/"):
@@ -458,7 +522,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _llm(self, method, path):
         """The selected model for other local apps (Meetings): its own token instead of the window's header (llm.py)."""
-        if self.headers.get("Host", "") not in ALLOWED_HOSTS:
+        if self.headers.get("Host", "") not in ALLOWED_HOSTS or proxied(self.headers):
             return self._json({"error": "Not allowed."}, 403)
         try:
             llm.serve(self, method, path)
@@ -719,6 +783,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(start_state())
         if path == "/api/selfcheck":      # no page needed: the start-up calls run here and say what is wrong
             return self._json(selfcheck())
+        if path == "/api/phone":          # Settings > Phone: only the window on this computer, never the phone itself
+            if not desktop_only(self.headers):
+                return self._json({"error": "Phone access is set up on the computer itself."}, 403)
+            return self._json(phone.check())
         if path == "/api/events":
             return self._events()
         if path == "/api/presets":
@@ -937,6 +1005,10 @@ class Handler(BaseHTTPRequestHandler):
             p = vision.save_any_attachment(folder, raw, q.get("mime") or (self.headers.get("Content-Type") or ""), q.get("name") or "")
             return self._json({"path": str(p), "size": len(raw), "kind": "image" if vision.is_image(p) else "file"})
         b = self._jbody()
+        if path in ("/api/phone/on", "/api/phone/off"):
+            if not desktop_only(self.headers):
+                return self._json({"error": "Phone access is set up on the computer itself."}, 403)
+            return self._json(phone.enable() if path.endswith("/on") else phone.disable())
         if path == "/api/perf":
             evs = b.get("events") if isinstance(b.get("events"), list) else []
             for ev in evs[:30]:
@@ -1126,12 +1198,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
             if act == "meta":
                 allowed = {k: b[k] for k in ("title", "endpoint", "reasoning", "pinned", "deleted") if k in b}
-                if "title" in allowed:
+                if "endpoint" in allowed and "title" not in allowed:
+                    current = chat.meta()
+                    if current.get("sub_origin") == "user" and not current.get("user_renamed"):
+                        labels = {e["id"]: e.get("name") or e["id"] for e in config.get().get("endpoints", [])}
+                        prev = labels.get(current.get("endpoint"))
+                        new = labels.get(allowed["endpoint"])
+                        name = current.get("sub_name") or prev
+                        if name and prev and new and current.get("title") in (prev, f"{name} ({prev})"):
+                            if name == prev and not current.get("sub_preset"):
+                                allowed["sub_name"] = name = new
+                            allowed["title"] = name if name.lower() == new.lower() else f"{name} ({new})"
+                if "title" in b:
                     allowed["user_renamed"] = True
                     sections.clear_tidy_title(cid)
                 if isinstance(b.get("effort"), dict):                         # native levels: {connection id: level}
                     allowed["effort"] = {**(chat.meta().get("effort") or {}), **{str(k): str(v) for k, v in b["effort"].items()}}
                 updated_meta = chat.update_meta(**allowed)
+                if "endpoint" in allowed and updated_meta.get("sub_of"):
+                    subagents.notify_parent_chip(cid)
                 return self._json({"meta": agent._meta_public(updated_meta)})
             if act == "notes":
                 chat.set_notes(b.get("text") or "")

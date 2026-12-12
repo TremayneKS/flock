@@ -189,6 +189,13 @@
     "[\\\\/]\\.config[\\\\/]openrouter[\\\\/]"
   ],
 
+  // ---- Phone access ---------------------------------------------------------------------------------------------------
+  // Settings > Phone sets this up by itself (config.json "phone"); nothing is needed here. Only if the tailscale CLI is
+  // somewhere unusual: "tailscale": "/path/to/tailscale".
+  // remote: other ts.net names that reach this app through your own Tailscale Serve route, and the logins allowed on
+  // THOSE names only (Settings > Phone's host keeps its own login):
+  //   "remote": {"hosts": ["pc.tailXXXX.ts.net:8443"], "tailscale_logins": ["you@example.com"]},
+
   // ---- This app's own code ------------------------------------------------------------------------------------------
   // app_code: the folder the agent is told is "this app" (default: where the app runs from). After a turn that changed
   // it, the chat says to reload the page or restart the app; nothing is restarted for you.
@@ -203,11 +210,6 @@
   // a message waiting for a starting model server (the "runtime" launcher) gives up with an error after this many minutes.
   // Each connection's "timeout" (seconds, default 600) is the longest silence from the model before an error.
   "runtime_wait_min": 45,
-  // the Agent tool (subagents on any connection; Claude Code, Codex and Antigravity get it as harness_agent).
-  // start_servers: may a subagent start the "runtime" server when it is off (a rented GPU costs money).
-  // parallel: subagents at once on a remote API (a local llama.cpp server always takes one at a time).
-  "subagents": {"enabled": true, "max_depth": 2, "start_servers": false, "parallel": 4},
-
   // ---- Chat sections (optional) ---------------------------------------------------------------------------------------
   // "sections": [{"id": "general", "name": "General"}, {"id": "work", "name": "Work"}, {"id": "personal", "name": "Personal"}],
   // "section_rules": [{"section": "work", "pattern": "\\b(sprint|release|deploy)\\b"}],
@@ -217,5 +219,9 @@
   // "user": the name the user's own canvas edits are logged under (agents see it in the changelog).
   // "python": a Python with pymupdf, python-pptx and lxml if you already have one, instead of the venv
   // install.py --with-studio makes.
-  // "studio": {"user": "user", "python": "~/venvs/studio/bin/python"}
+  // "studio": {"user": "user", "python": "~/venvs/studio/bin/python"},
+  // the Agent tool (subagents on any connection; Claude Code, Codex and Antigravity get it as harness_agent).
+  // start_servers: may a subagent start the "runtime" server when it is off (a rented GPU costs money).
+  // parallel: subagents at once on a remote API (a local llama.cpp server always takes one at a time).
+  "subagents": {"enabled": true, "max_depth": 2, "start_servers": false, "parallel": 4}
 }
